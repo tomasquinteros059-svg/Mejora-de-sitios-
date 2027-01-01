@@ -47,4 +47,17 @@ Vista 3D: botón «3D» (por defecto) en el Nivel 1 y en las cuatro etapas; deba
 - Cada escena se arma la primera vez que se mira (no retrasa la carga). Si el navegador no tiene WebGL, se usa el cómic 2D.
 
 Fases: 1 reloj + panel (hecha) · 3D con cámara detrás (hecha) · 2 sol, luz, cielo y crepúsculos (hecha) · 3 sombras y volumen (hecha) · 4 luna y
-estrellas (hecha) · 5 estaciones y clima (hecha) · 6 suelo mojado y agua (hecha) · 7 estilo pintado.
+estrellas (hecha) · 5 estaciones y clima (hecha) · 6 suelo mojado y agua (hecha) · 7 estilo pintado (hecha).
+
+### Estilo pintado (fase 7) — dónde está cada cosa
+
+| Rasgo del estilo | Cómo se hace | Dónde |
+|---|---|---|
+| Contorno de grosor variable, no negro | El contorno "infla" la forma; un ruido suave en el espacio lo engrosa y afina como la presión de un pincel. Color tinta marrón oscuro (`#1B1410`), que se pierde en la niebla a lo lejos. | `kit3d.js` · `matContorno` |
+| 3 tonos por forma (luz, base, sombra) | Rampa de 3 escalones del material toon; la sombra toma el color del cielo (luz hemisférica). | `kit3d.js` · `rampa` |
+| Cielo con degradado y nubes suaves | Cúpula con degradado + nubes de ruido fbm, tantas como diga el clima; iluminadas del lado del sol y encendidas en el crepúsculo; derivan con el reloj. En 2D, racimos de óvalos con degradado en la misma proyección que el sol. | `kit3d.js` · `matCielo`; `index.html` · `nubes2D` |
+| Profundidad en capas | La niebla toma el color del horizonte y un poco del cénit: lo lejano queda más claro, azulado y con menos contraste. | `kit3d.js` · `dibujar` |
+| Vegetación con detalle | Pasto en matas (una malla repetida), flores, troncos con vetas y musgo del lado sombrío. El pasto de la ciudad cambia con la estación. | `kit3d.js` · `crearPasto`, `Lote.tronco` |
+| Agua con reflejos | Fase 6. | `kit3d.js` · `crearAgua` |
+| Luz propia con halo | Halos de faroles y luciérnagas: puntos que suman luz; se notan más cuanto más oscuro. Luciérnagas sobre todo en noches de primavera y verano. | `kit3d.js` · `crearLuces` |
+| Encuadres variados | La vista "Cómic 3D" arma la lámina con primer plano, plano medio (detrás, por el hombro) y plano general. | `index.html` · `comic3D` |

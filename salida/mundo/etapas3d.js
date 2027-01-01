@@ -34,12 +34,12 @@
 
   // ── Piezas de decorado reutilizables ──
   function arbol(L, x, z, tronco, copa, alto) {
-    L.cilindro(x, 0, z, 0.6, 0.95, alto * 0.55, tronco, true, 7);
+    L.tronco(x, 0, z, 0.6, 0.95, alto * 0.55, tronco, 7);
     L.esfera(x, alto * 0.72, z, alto * 0.36, copa, 0.5);
     L.esfera(x + alto * 0.18, alto * 0.56, z + 0.6, alto * 0.26, copa, 0.5);
   }
   function pino(L, x, z, alto) {
-    L.cilindro(x, 0, z, 0.5, 0.7, alto * 0.25, "#4A3220", true, 6);
+    L.tronco(x, 0, z, 0.5, 0.7, alto * 0.25, "#4A3220", 6);
     L.cono(x, alto * 0.2, z, alto * 0.3, alto * 0.8, "#2F5A3A", true, 7);
   }
   function cactus(L, x, z, alto) {
@@ -98,6 +98,13 @@
         for (x = x0 + 3; x < x1; x += 6 + r() * 6) arbol(L, x, -14 - r() * 60, tc, bc, 14 + r() * 9);
         for (x = x0 + 9; x < x1; x += 14 + r() * 12) L.esfera(x, 0.8, 13 + r() * 20, 2 + r() * 1.5, bc, 0.4, 1.3, 0.75, 1);   // arbustos bajos al sur: no tapan la cámara de costado
         for (x = x0 + 20; x < x1; x += 45) roca(THREE, L, x + r() * 10, -12 - r() * 4, 2 + r() * 1.5, "#B9B6B0");
+        // fase 7: pasto y flores del bosque (fuera del sendero) y luciérnagas entre los árboles
+        var mat7 = [], luc7 = [];
+        for (k = 0; k < 700; k++) { var zz = r() < 0.6 ? -10 - r() * 55 : 10 + r() * 30; mat7.push([x0 + r() * RWs, 0, zz]); }
+        for (k = 0; k < 40; k++) luc7.push([x0 + r() * RWs, 2 + r() * 8, -14 - r() * 50]);
+        K.pasto(mat7, { color: mezcla(THREE, R.ground, R.kind === "oro" ? "#6A7A2A" : "#7A3A2A", 0.45), alto: 2, estacion: false, flores: 0.6,
+          coloresFlor: R.kind === "oro" ? ["#FFF1B0", "#FFFFFF", "#F6A65A"] : ["#FFD0D8", "#FFFFFF", "#F6D35A"] });
+        K.luces(luc7, { color: R.kind === "oro" ? "#FFE98A" : "#FFB47A", tam: 1.4, vuelan: true });
       } else if (R.kind === "desierto") {
         for (x = x0; x < x1; x += 28) L.esfera(x + r() * 10, -5, -40 - r() * 60, 20, "#E0B565", 0, 1.7, 0.5, 1);
         for (x = x0 + 6; x < x1; x += 17 + r() * 12) cactus(L, x, -14 - r() * 30, 7 + r() * 4);

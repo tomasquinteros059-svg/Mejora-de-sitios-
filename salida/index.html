@@ -5984,9 +5984,19 @@ void main() {
     }
     function sinIndice(g) { return g.index ? g.toNonIndexed() : g; }
     // Contorno que "infla" la forma siguiendo sus normales (para formas redondas)
+    //  Fase 7: el trazo no es parejo. Un "ruido" suave (valor al azar que cambia de a poco en el espacio)
+    //  engrosa y afina la línea a lo largo de la forma, como la presión de un pincel.
+    var GLSL_TRAZO = [
+      "float hashT(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }",
+      "float ruidoT(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);",
+      "  return mix(mix(mix(hashT(i), hashT(i + vec3(1,0,0)), f.x), mix(hashT(i + vec3(0,1,0)), hashT(i + vec3(1,1,0)), f.x), f.y),",
+      "             mix(mix(hashT(i + vec3(0,0,1)), hashT(i + vec3(1,0,1)), f.x), mix(hashT(i + vec3(0,1,1)), hashT(i + vec3(1,1,1)), f.x), f.y), f.z); }"].join("\n");
     function matContorno(c, grosor) {
       var m = new THREE.MeshBasicMaterial({ color: c, side: THREE.BackSide });
-      m.onBeforeCompile = function (s) { s.vertexShader = s.vertexShader.replace("#include <begin_vertex>", "vec3 transformed = position + normal * " + grosor.toFixed(3) + ";"); };
+      m.onBeforeCompile = function (s) {
+        s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\n" + GLSL_TRAZO)
+          .replace("#include <begin_vertex>", "vec3 transformed = position + normal * " + grosor.toFixed(3) + " * (0.5 + 1.0 * ruidoT(position * 0.45 + 3.7));");
+      };
       return m;
     }
 
@@ -6015,6 +6025,21 @@ void main() {
     };
     Lote.prototype.cono = function (cx, y, cz, r, alto, c, contorno, lados) {
       var g = new THREE.ConeGeometry(r, alto, lados || 8); g.translate(cx, y + alto / 2, cz); this.forma(g, c, contorno);
+    };
+    // Tronco (fase 7): cilindro con vetas verticales (cada cara un tono distinto de corteza), más oscuro abajo,
+    // y musgo verde en la base del lado sombrío (el sur, en el hemisferio sur el sol pasa por el norte).
+    Lote.prototype.tronco = function (cx, y, cz, rArriba, rAbajo, alto, c, lados, musgo) {
+      lados = lados || 7; var g = sinIndice(new THREE.CylinderGeometry(rArriba, rAbajo, alto, lados)); g.translate(cx, y + alto / 2, cz);
+      var P = g.attributes.position, n = P.count, a = new Float32Array(n * 3), base = new THREE.Color(c), mus = new THREE.Color("#5E7A34"), k = new THREE.Color();
+      var sur = M.CONFIG && M.CONFIG.latitud > 0 ? -1 : 1;
+      for (var i = 0; i < n; i++) {
+        var px = P.getX(i) - cx, py = P.getY(i) - y, pz = P.getZ(i) - cz, ang = Math.atan2(pz, px), cara = Math.floor(((ang / (2 * Math.PI)) + 1) * lados * 2);
+        var veta = 0.78 + 0.3 * (Math.sin(cara * 12.9898 + cx * 0.7) * 0.5 + 0.5), alturaK = py / alto;
+        k.copy(base).multiplyScalar(veta * (0.8 + 0.2 * Math.min(1, alturaK * 2)));
+        if (musgo !== false) { var lado = Math.max(0, sur * pz / Math.max(rAbajo, 0.01)); k.lerp(mus, Math.min(1, lado * 1.2) * Math.max(0, 1 - alturaK / 0.4) * 0.75); }
+        a[i * 3] = k.r; a[i * 3 + 1] = k.g; a[i * 3 + 2] = k.b;
+      }
+      g.setAttribute("color", new THREE.BufferAttribute(a, 3)); this.g.push(g); this.n.push(g);
     };
     Lote.prototype.vacio = function () { return !this.g.length; };
     Lote.prototype.malla = function (mat) { return this.g.length ? new THREE.Mesh(THREE.mergeGeometries(this.g), mat) : new THREE.Group(); };
@@ -6049,10 +6074,17 @@ void main() {
     var matCielo = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: { cenit: { value: new THREE.Color("#4A8FD8") }, horizonte: { value: new THREE.Color("#CFE3F2") }, horizonteSol: { value: new THREE.Color("#E4EEF2") },
-        halo: { value: new THREE.Color("#FFFFFF") }, haloFuerza: { value: 0.2 }, dirSol: { value: new THREE.Vector3(0, 1, 0) } },
+        halo: { value: new THREE.Color("#FFFFFF") }, haloFuerza: { value: 0.2 }, dirSol: { value: new THREE.Vector3(0, 1, 0) },
+        uNubes: { value: 0.3 }, uDeriva: { value: new THREE.Vector3(0, 0, 0) }, uNubeLuz: { value: new THREE.Color("#FFFFFF") }, uNubeSombra: { value: new THREE.Color("#9AA6B8") } },
       vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
       fragmentShader: [
         "uniform vec3 cenit; uniform vec3 horizonte; uniform vec3 horizonteSol; uniform vec3 halo; uniform float haloFuerza; uniform vec3 dirSol; varying vec3 vP;",
+        "uniform float uNubes; uniform vec3 uDeriva; uniform vec3 uNubeLuz; uniform vec3 uNubeSombra;",
+        // Nubes suaves (fase 7): "fbm" = varias capas de ruido suave sumadas, cada una el doble de fina y la mitad de fuerte.
+        // El cielo se proyecta sobre un techo plano (d.xz / d.y): las nubes se achican y juntan hacia el horizonte.
+        "float hashN(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }",
+        "float ruidoN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hashN(i), hashN(i + vec2(1.0, 0.0)), f.x), mix(hashN(i + vec2(0.0, 1.0)), hashN(i + vec2(1.0, 1.0)), f.x), f.y); }",
+        "float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * ruidoN(p); p = p * 2.03 + 7.1; a *= 0.5; } return v; }",
         "void main(){",
         "  vec3 d = normalize(vP); float h = clamp(d.y, -0.2, 1.0);",
         "  float lado = dot(normalize(d.xz + vec2(1e-5)), normalize(dirSol.xz + vec2(1e-5))) * 0.5 + 0.5;",   // 1 = mirando hacia el sol
@@ -6060,6 +6092,14 @@ void main() {
         "  vec3 c = mix(hor, cenit, pow(max(h, 0.0), 0.55));",
         "  float cs = max(dot(d, normalize(dirSol)), 0.0);",
         "  c += halo * haloFuerza * (pow(cs, 6.0) * 0.55 + pow(cs, 70.0) * 0.9);",
+        "  if (d.y > 0.0) {",
+        "    vec2 uv = d.xz / (d.y + 0.12) * 0.9 + uDeriva.xy;",
+        "    float f = (fbm(uv) - 0.48) * 2.2 + 0.5, umbral = mix(0.66, 0.12, uNubes), n = smoothstep(umbral, umbral + 0.22, f) * smoothstep(0.0, 0.12, d.y);",
+        "    float grosor = (f - ((fbm(uv + normalize(dirSol.xz + vec2(1e-5)) * 0.12) - 0.48) * 2.2 + 0.5)) * 0.5;",          // del lado del sol la nube está más iluminada
+        "    vec3 nube = mix(uNubeSombra, uNubeLuz, clamp(0.55 + grosor * 4.0, 0.0, 1.0));",
+        "    nube += halo * haloFuerza * pow(max(dot(d, normalize(dirSol)), 0.0), 8.0) * 0.5;",   // bordes encendidos cerca del sol
+        "    c = mix(c, nube, n * 0.92);",
+        "  }",
         "  if (d.y < 0.0) c = mix(c, hor * 0.6, clamp(-d.y * 4.0, 0.0, 1.0));",
         "  gl_FragColor = vec4(c, 1.0);",
         "  #include <colorspace_fragment>",
@@ -6302,6 +6342,65 @@ void main() {
     }
     var humedadActual = null;
 
+    // ── Luz propia (fase 7): halos de faroles y luciérnagas. Se notan más cuanto más oscuro está. ──
+    //  Puntos con un resplandor radial que suman luz a lo que hay detrás (alfa 0 con alfa premultiplicado).
+    //  op: { color, tam (diámetro del halo en unidades del mundo), vuelan (true = luciérnagas que se mueven), brillo(E) → 0..1 extra por estación }
+    var luces = [];
+    function crearLuces(posiciones, op2) {
+      op2 = op2 || {}; var n = posiciones.length; if (!n) return null;
+      var p = new Float32Array(n * 3), f = new Float32Array(n);
+      posiciones.forEach(function (q, i) { p[i * 3] = q[0]; p[i * 3 + 1] = q[1]; p[i * 3 + 2] = q[2]; f[i] = (Math.sin(i * 91.7) * 0.5 + 0.5); });
+      var g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(p, 3)); g.setAttribute("aFase", new THREE.BufferAttribute(f, 1));
+      var m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, premultipliedAlpha: true, fog: false,   // alfa 0 + premultiplicado = suma de luz (sin AdditiveBlending en la librería)
+        uniforms: { uT: { value: 0 }, uBrillo: { value: 0 }, uColor: { value: new THREE.Color(op2.color || "#FFD27A") }, uTam: { value: op2.tam || 12 }, uVuela: { value: op2.vuelan ? 1 : 0 } },
+        vertexShader: [
+          "attribute float aFase; uniform float uT, uTam, uVuela, uBrillo; varying float vA;",
+          "void main(){ vec3 p = position;",
+          "  if (uVuela > 0.5) { p += vec3(sin(uT * 0.7 + aFase * 30.0) * 2.5, sin(uT * 1.3 + aFase * 11.0) * 1.2, cos(uT * 0.6 + aFase * 17.0) * 2.5);",
+          "    vA = uBrillo * smoothstep(0.2, 1.0, sin(uT * (1.5 + aFase) + aFase * 40.0) * 0.5 + 0.5); }",   // cada luciérnaga se prende y apaga
+          "  else vA = uBrillo;",
+          "  vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_PointSize = clamp(uTam * 420.0 / -mv.z, 1.5, 220.0); gl_Position = projectionMatrix * mv; }"].join("\n"),
+        fragmentShader: "uniform vec3 uColor; varying float vA; void main(){ if (vA < 0.01) discard; float r = length(gl_PointCoord - 0.5) * 2.0; float a = (pow(max(0.0, 1.0 - r), 1.6) * 0.85 + (1.0 - smoothstep(0.0, 0.2, r)) * 0.8) * vA; if (a < 0.004) discard; gl_FragColor = vec4(pow(uColor, vec3(1.0 / 2.2)) * a, 0.0); }"
+      });
+      var pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.renderOrder = 6; pts.visible = false; escena.add(pts);
+      var o = { pts: pts, brillo: op2.brillo || null }; luces.push(o); return o;
+    }
+
+    // ── Pasto (fase 7): matas de hojas finas repetidas (una sola malla, InstancedMesh), con flores entre medio.
+    //    En la ciudad cambian con la estación: verde en primavera y verano, pajizo en otoño, apagado en invierno.
+    var pastos = [];
+    function crearPasto(puntos, op2) {
+      op2 = op2 || {}; var n = puntos.length; if (!n) return null;
+      var hojas = [], alto = op2.alto || 2.2;
+      for (var b = 0; b < 5; b++) {   // 5 hojas en abanico
+        var a = b / 5 * Math.PI * 2 + 0.3, inc = 0.35 + (b % 2) * 0.25, gh = new THREE.BufferGeometry();
+        var bx = Math.cos(a), bz = Math.sin(a), px = -bz * 0.22, pz = bx * 0.22, tx = bx * inc * alto, tz = bz * inc * alto, h = alto * (0.75 + 0.1 * b);
+        gh.setAttribute("position", new THREE.BufferAttribute(new Float32Array([px, 0, pz, -px, 0, -pz, tx, h, tz]), 3)); gh.computeVertexNormals(); hojas.push(gh);
+      }
+      var geo = THREE.mergeGeometries(hojas), ma = new THREE.MeshToonMaterial({ color: "#FFFFFF", gradientMap: rampa, side: THREE.DoubleSide });
+      var mata = new THREE.InstancedMesh(geo, ma, n); mata.receiveShadow = true;
+      var nf = Math.floor(n / 5), flor = new THREE.InstancedMesh(new THREE.SphereGeometry(0.45, 6, 4), new THREE.MeshToonMaterial({ color: "#FFFFFF", gradientMap: rampa }), Math.max(1, nf));
+      var q = new THREE.Object3D(), col = new THREE.Color(), base = new THREE.Color(op2.color || "#5E8C3A"), COLF = op2.coloresFlor || ["#F6A6C8", "#FFFFFF", "#FFD45A", "#B48CE0"];
+      puntos.forEach(function (pt, i) {
+        var r = Math.sin(i * 12.9898) * 43758.5453, r1 = r - Math.floor(r), r2 = (r * 7.13) % 1;
+        q.position.set(pt[0], pt[1], pt[2]); q.rotation.set(0, r1 * 6.28, 0); q.scale.setScalar(0.7 + 0.6 * Math.abs(r2)); q.updateMatrix(); mata.setMatrixAt(i, q.matrix);
+        if (i % 5 === 0 && i / 5 < nf) { q.position.set(pt[0] + 0.4, pt[1] + alto * 0.55, pt[2]); q.scale.setScalar(1); q.updateMatrix(); flor.setMatrixAt(i / 5, q.matrix); flor.setColorAt(i / 5, col.set(COLF[(i / 5) % COLF.length])); }
+      });
+      escena.add(mata, flor);
+      var P = { poner: function (E) {
+        var c0 = base.clone();
+        if (E && op2.estacion !== false) { var p = E.pesos; c0.lerp(new THREE.Color("#C4A85A"), 0.55 * p.otono).lerp(new THREE.Color("#7C7A58"), 0.5 * p.invierno).lerp(new THREE.Color("#6FB040"), 0.3 * p.primavera); }
+        for (var i = 0; i < n; i++) mata.setColorAt(i, col.copy(c0).multiplyScalar(0.82 + 0.3 * ((i * 37) % 10) / 10));
+        if (mata.instanceColor) mata.instanceColor.needsUpdate = true;
+        var fl = op2.flores != null ? op2.flores : (E ? 0.15 + 0.85 * E.flores : 0.5);
+        flor.visible = fl > 0.05; flor.scale.setScalar(1); flor.count = Math.max(1, Math.round(nf * Math.min(1, fl)));
+        if (flor.instanceColor) flor.instanceColor.needsUpdate = true;
+      } };
+      P.poner(null); pastos.push(P); return P;
+    }
+
+    var niebla = op.niebla || [380, 1900];
+
     var niebla = op.niebla || [380, 1900];
     escena.fog = new THREE.Fog(0xCFE3F2, niebla[0], niebla[1]);    // perspectiva atmosférica: lo lejano se aclara hacia el horizonte
     var cielo = new THREE.HemisphereLight(0xCFE3F2, 0x6A5E52, 1.0); escena.add(cielo);
@@ -6422,6 +6521,13 @@ void main() {
         lluvia3D.material.uniforms.uLluvia.value = Cl ? Cl.lluvia : 0; lluvia3D.material.uniforms.uViento.value = Cl ? Cl.viento : 0.3; lluvia3D.visible = !!Cl && Cl.lluvia > 0.02;
         lluvia3D.material.uniforms.uColor.value.set(I.horizonte).lerp(new THREE.Color("#FFFFFF"), 0.45);
         if (E) copasLista.forEach(function (c) { c.poner(E); });
+        if (E && op.clima !== false) pastos.forEach(function (p) { p.poner(E); });
+        // nubes del cielo: cuántas (clima), su luz (la del momento) y su deriva (sale del reloj: un mismo t, las mismas nubes)
+        u = matCielo.uniforms; u.uNubes.value = Cl ? Math.max(0.18, Cl.nubosidad) : (op.nubes != null ? op.nubes : 0.25);
+        var tn = foto ? foto.t % (7 * 86400) : 0; u.uDeriva.value.set(tn * 0.00012, tn * 0.00005, 0);
+        var luzN = 1 - 0.82 * I.oscuridad;
+        u.uNubeLuz.value.set(I.luz).lerp(new THREE.Color("#FFFFFF"), 0.45).multiplyScalar(Math.max(0.18, Math.min(1, 0.35 + I.intensidad * 0.6)) * luzN + 0.04);
+        u.uNubeSombra.value.set(I.cenit).lerp(new THREE.Color(I.horizonte), 0.5).multiplyScalar(0.72 * (1 - 0.35 * (Cl ? Cl.nubosidad : 0)));
         cieloReal.cenit.set(I.cenit); cieloReal.horizonte.set(I.horizonte); cieloReal.horizonteSol.set(I.horizonteSol);
         var u = matCielo.uniforms;
         u.cenit.value.copy(cieloReal.cenit); u.horizonte.value.copy(cieloReal.horizonte); u.horizonteSol.value.copy(cieloReal.horizonteSol);
@@ -6458,6 +6564,8 @@ void main() {
         Uagua.uFogNear.value = escena.fog.near; Uagua.uFogFar.value = escena.fog.far;
         capasMojadas.forEach(function (m) { m.visible = Hm.humedad > 0.01; });
         nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
+        var oscuro = Math.max(nocheK, I.oscuridad * 0.9, Cl ? 0.45 * Cl.nubosidad * Math.min(1, 1 - I.intensidad / 1.6) : 0);   // también con cielo muy cubierto
+        luces.forEach(function (o) { var b = Math.pow(oscuro, 1.2) * (o.brillo ? o.brillo(E, Cl) : 1); o.pts.material.uniforms.uBrillo.value = b; o.pts.visible = b > 0.02; });
         mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
         discoSol.visible = I.discoVisible; discoSol.material.color.set(I.discoColor); discoSol.scale.setScalar(420 * I.discoTam);
         K.alLuz.forEach(function (f) { f(posSol, foto, nocheK); });
@@ -6492,6 +6600,7 @@ void main() {
         lluvia3D.material.uniforms.uT.value = ahora; lluvia3D.material.uniforms.uCam.value.copy(camara.position);
         copasLista.forEach(function (c) { c.hojas.material.uniforms.uT.value = ahora; });
         Uagua.uT.value = ahora;
+        luces.forEach(function (o) { o.pts.material.uniforms.uT.value = ahora; });
         discoSol.position.copy(camara.position).addScaledVector(haciaSol, 2400);
         // hacia dónde mira la cámara respecto del sol: la niebla toma el color del horizonte de ESE lado
         adelante.set(cam.mira[0] - cam.pos[0], 0, cam.mira[2] - cam.pos[2]);
@@ -6504,7 +6613,7 @@ void main() {
           tmpC.copy(colorDe(cp.horizonte)).multiplyScalar(luz).lerp(cieloReal.horizonteSol, 0.3);
           matCielo.uniforms.cenit.value.copy(tmpA); matCielo.uniforms.horizonte.value.copy(tmpB); matCielo.uniforms.horizonteSol.value.copy(tmpC);
           escena.fog.color.copy(tmpB).lerp(tmpC, Math.pow(lado, 2.2));
-        } else escena.fog.color.copy(cieloReal.horizonte).lerp(cieloReal.horizonteSol, Math.pow(lado, 2.2));
+        } else escena.fog.color.copy(cieloReal.horizonte).lerp(cieloReal.horizonteSol, Math.pow(lado, 2.2)).lerp(cieloReal.cenit, 0.16);   // perspectiva atmosférica: lo lejano se azula
         Uagua.uFogCol.value.copy(escena.fog.color);
         // la sombra sigue a lo que se mira: cubre ~340 unidades alrededor
         var fx = cam.mira[0], fz = cam.mira[2];
@@ -6531,7 +6640,7 @@ void main() {
       sombra: function () { return sombraActual; },
       luna: function () { return lunaActual; },
       estacion: function () { return estacionActual; }, clima: function () { return climaActual; },
-      copas: crearCopas, mojado: crearMojado, agua: crearAgua, humedad: function () { return humedadActual; },
+      copas: crearCopas, pasto: crearPasto, luces: crearLuces, mojado: crearMojado, agua: crearAgua, humedad: function () { return humedadActual; },
       sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
     };
     return K;
@@ -6570,13 +6679,14 @@ void main() {
   M.PALETA_JUGADOR = {
     suelo: "#6A5E52", calle: "#A39580", vereda: "#C2B49C", agua: "#3F7FA6", muroCanal: "#8E8472", puente: "#B9B0A0",
     plaza: "#8FA05A", callejon: "#3A2A30", ventana: "#3C4A58", ventanaNoche: "#FFD27A", puerta: "#4A2E1E", farolPoste: "#2B2B33", farol: "#E9DCC0",
-    tronco: "#6B4423", copa: "#5E8C3A", torre: "#8A6A4A", techoTorre: "#5E8C7A", esfera: "#F3E9D2",
+    tronco: "#6B4423", copa: "#5E8C3A", pasto: "#6F9A3E", torre: "#8A6A4A", techoTorre: "#5E8C7A", esfera: "#F3E9D2",
     muro: function (b) { return b.wall; }, techo: function (b) { return b.roof; }, contorno: "#1B1410", tinte: null, ambiente: 0.12
   };
   M.PALETA_GUIA = {
     suelo: "#161A36", calle: "#22274A", vereda: "#2C3258", agua: "#1E3A5A", muroCanal: "#2A3050", puente: "#33405E",
     plaza: "#1F4A3E", callejon: "#2A1630", ventana: "#2A3A6A", ventanaNoche: "#8FE8F0", puerta: "#151830", farolPoste: "#151830", farol: "#5FE0E6",
     estacion: 0.45,   // el entorno del guía muestra la estación más tenue (su paleta es propia)
+    pasto: "#2A6050", luciernaga: "#8FE8F0",
     tronco: "#2A2440", copa: "#1F4A3E", torre: "#33405E", techoTorre: "#2A4A5E", esfera: "#BFF4F6",
     muro: function (b, HOUSE_C, TYPE_C) { return b.type === "casa" ? HOUSE_C[b.hue] : (TYPE_C[b.type] || "#3A3F70"); },
     techo: function (b) { return "#2A3060"; }, contorno: "#05060F", tinte: "rgba(30,40,120,.14)", ambiente: 1.1   // el guía ve aunque sea de noche
@@ -6635,17 +6745,29 @@ void main() {
       L.caja(C.x, VEREDA, C.y, C.w, ta, C.h, paleta.torre, 1.2);
       L.piramide(C.x + C.w / 2, VEREDA + ta, C.y + C.h / 2, C.w + 6, 46, C.h + 6, paleta.techoTorre, 1.2);
       // árboles de la plaza (fuera de la torre)
-      var P = mundo.PLAZA, copas = [];
+      var P = mundo.PLAZA, copas = [], halosFarol = [];
       for (var ax = P.x + 24; ax < P.x + P.w - 10; ax += 48) for (var az = P.y + 22; az < P.y + P.h - 10; az += 44) {
         if (ax > C.x - 20 && ax < C.x + C.w + 20 && az > C.y - 20 && az < C.y + C.h + 20) continue;
-        L.caja(ax - 1, VEREDA, az - 1, 2, 9, 2, paleta.tronco, 0.5); copas.push({ x: ax, y: VEREDA + 13, z: az, r: 6.5, suelo: VEREDA });
+        L.tronco(ax, VEREDA, az, 0.8, 1.25, 10, paleta.tronco, 7); copas.push({ x: ax, y: VEREDA + 13, z: az, r: 6.5, suelo: VEREDA });
       }
+      // pasto de la plaza (fase 7): matas al azar, fijas, sin pisar la torre
+      var pasto = [], rp = 4242; function rnd() { rp = (rp * 16807) % 2147483647; return rp / 2147483647; }
+      for (var ip = 0; ip < 1400; ip++) {
+        var px = P.x + 4 + rnd() * (P.w - 8), pz = P.y + 4 + rnd() * (P.h - 8);
+        if (px > C.x - 6 && px < C.x + C.w + 6 && pz > C.y - 6 && pz < C.y + C.h + 6) continue;
+        pasto.push([px, VEREDA, pz]);
+      }
+      K.pasto(pasto, { color: paleta.pasto || "#5E8C3A", alto: 1.8 });
+      // luciérnagas sobre la plaza: noches de primavera y verano
+      var luc = []; for (ip = 0; ip < 60; ip++) luc.push([P.x + rnd() * P.w, VEREDA + 2 + rnd() * 6, P.y + rnd() * P.h]);
+      K.luces(luc, { color: paleta.luciernaga || "#DFFF8A", tam: 1.4, vuelan: true, brillo: function (E) { return E ? 0.15 + 0.85 * (E.pesos.verano + E.pesos.primavera * 0.7) : 1; } });
       // faroles en las esquinas
       mundo.VX.forEach(function (x) { mundo.HY.forEach(function (y) {
         if (Math.abs(y - CY) < 1) return;
         L.caja(x - T / 2 - 3, VEREDA, y - T / 2 - 3, 1, 17, 1, paleta.farolPoste, 0.4);
-        F.caja(x - T / 2 - 4.5, VEREDA + 17, y - T / 2 - 4.5, 4, 3.4, 4, paleta.farol, 0.5);
+        F.caja(x - T / 2 - 4.5, VEREDA + 17, y - T / 2 - 4.5, 4, 3.4, 4, paleta.farol, 0.5); halosFarol.push([x - T / 2 - 2.5, VEREDA + 18.7, y - T / 2 - 2.5]);
       }); });
+      K.luces(halosFarol, { color: paleta.ventanaNoche || "#FFD27A", tam: 34 });   // halo de cada farol (se nota más cuanto más oscuro)
       var ciudad = L.malla(matCiudad), casco = L.casco(matCasco), vent = V.malla(matVentanas), far = F.malla(matFaroles), farC = F.casco(matCasco);
       ciudad.castShadow = ciudad.receiveShadow = true; vent.receiveShadow = true; far.castShadow = true;
       escena.add(ciudad, casco, vent, far, farC);
@@ -6717,12 +6839,12 @@ void main() {
 
   // ── Piezas de decorado reutilizables ──
   function arbol(L, x, z, tronco, copa, alto) {
-    L.cilindro(x, 0, z, 0.6, 0.95, alto * 0.55, tronco, true, 7);
+    L.tronco(x, 0, z, 0.6, 0.95, alto * 0.55, tronco, 7);
     L.esfera(x, alto * 0.72, z, alto * 0.36, copa, 0.5);
     L.esfera(x + alto * 0.18, alto * 0.56, z + 0.6, alto * 0.26, copa, 0.5);
   }
   function pino(L, x, z, alto) {
-    L.cilindro(x, 0, z, 0.5, 0.7, alto * 0.25, "#4A3220", true, 6);
+    L.tronco(x, 0, z, 0.5, 0.7, alto * 0.25, "#4A3220", 6);
     L.cono(x, alto * 0.2, z, alto * 0.3, alto * 0.8, "#2F5A3A", true, 7);
   }
   function cactus(L, x, z, alto) {
@@ -6781,6 +6903,13 @@ void main() {
         for (x = x0 + 3; x < x1; x += 6 + r() * 6) arbol(L, x, -14 - r() * 60, tc, bc, 14 + r() * 9);
         for (x = x0 + 9; x < x1; x += 14 + r() * 12) L.esfera(x, 0.8, 13 + r() * 20, 2 + r() * 1.5, bc, 0.4, 1.3, 0.75, 1);   // arbustos bajos al sur: no tapan la cámara de costado
         for (x = x0 + 20; x < x1; x += 45) roca(THREE, L, x + r() * 10, -12 - r() * 4, 2 + r() * 1.5, "#B9B6B0");
+        // fase 7: pasto y flores del bosque (fuera del sendero) y luciérnagas entre los árboles
+        var mat7 = [], luc7 = [];
+        for (k = 0; k < 700; k++) { var zz = r() < 0.6 ? -10 - r() * 55 : 10 + r() * 30; mat7.push([x0 + r() * RWs, 0, zz]); }
+        for (k = 0; k < 40; k++) luc7.push([x0 + r() * RWs, 2 + r() * 8, -14 - r() * 50]);
+        K.pasto(mat7, { color: mezcla(THREE, R.ground, R.kind === "oro" ? "#6A7A2A" : "#7A3A2A", 0.45), alto: 2, estacion: false, flores: 0.6,
+          coloresFlor: R.kind === "oro" ? ["#FFF1B0", "#FFFFFF", "#F6A65A"] : ["#FFD0D8", "#FFFFFF", "#F6D35A"] });
+        K.luces(luc7, { color: R.kind === "oro" ? "#FFE98A" : "#FFB47A", tam: 1.4, vuelan: true });
       } else if (R.kind === "desierto") {
         for (x = x0; x < x1; x += 28) L.esfera(x + r() * 10, -5, -40 - r() * 60, 20, "#E0B565", 0, 1.7, 0.5, 1);
         for (x = x0 + 6; x < x1; x += 17 + r() * 12) cactus(L, x, -14 - r() * 30, 7 + r() * 4);
@@ -8512,7 +8641,24 @@ void main() {
     var lado = Math.pow(Math.cos((LUZ2.ps.azimut - mira) * Math.PI / 180) * 0.5 + 0.5, 2.2), hor = X(I.horizonte, I.horizonteSol, lado);
     g.addColorStop(0, I.cenit); g.addColorStop(0.55, X(I.cenit, hor, 0.55)); g.addColorStop(1, hor);
     c.fillStyle = g; c.fillRect(0, 0, w, h2);
-    astros2D(c, w, h2, mira);
+    astros2D(c, w, h2, mira); nubes2D(c, w, h2, mira);
+  }
+  // Nubes suaves en 2D (fase 7): cada nube es un racimo de óvalos con degradado (arriba iluminada, abajo en sombra).
+  // Viven en el cielo (altura y azimut, como el sol): al girar la cámara se ven otras; derivan con el reloj.
+  function nubes2D(c, w, h2, mira) {
+    var I = LUZ2.I, C = LUZ2.C, nub = C ? Math.max(0.18, C.nubosidad) : 0.25, n = Math.round(4 + 14 * nub), X = Mundo.Iluminacion.mezclar;
+    var deriva = (RELOJ.t % (7 * 86400)) * 0.0012, luzK = Math.max(0.16, Math.min(1, 0.35 + I.intensidad * 0.6)) * (1 - 0.82 * I.oscuridad) + 0.04;
+    var luz = hexRgb(X(X(I.luz, "#FFFFFF", 0.45), "#000000", 1 - luzK)), sombra = hexRgb(X(X(I.cenit, I.horizonte, 0.5), "#000000", 0.3 + 0.3 * nub));
+    for (var i = 0; i < n; i++) {
+      var az = (azar2(i, 21) * 360 + deriva * (0.6 + 0.4 * azar2(i, 22))) % 360, alt = 5 + azar2(i, 23) * 32;
+      var p = aPantalla(alt, az, w, h2, mira); if (!p) continue;
+      var tam = (26 + 50 * azar2(i, 24)) * (0.6 + alt / 40) * (0.8 + 0.5 * nub) * w / 900, a = Math.min(0.9, 0.45 + 0.5 * nub);
+      var g = c.createLinearGradient(0, p[1] - tam * 0.6, 0, p[1] + tam * 0.35);
+      g.addColorStop(0, "rgba(" + luz + "," + a + ")"); g.addColorStop(1, "rgba(" + sombra + "," + a + ")");
+      c.fillStyle = g; c.beginPath();
+      for (var k = 0; k < 5; k++) { var ox = (k - 2) * tam * 0.42 + (azar2(i, k) - 0.5) * tam * 0.2, r = tam * (0.32 + 0.22 * Math.sin((k + 0.5) / 5 * Math.PI)); c.moveTo(p[0] + ox + r, p[1]); c.ellipse(p[0] + ox, p[1] - r * 0.25, r, r * 0.62, 0, 0, 7); }
+      c.fill();
+    }
   }
 
   // horizonte de la ciudad en dos capas con bruma (torres de reloj, cúpulas, agujas y chimeneas)
@@ -9516,7 +9662,7 @@ void main() {
       var R = REG[ri], a = Math.max(0, sx(ri * RW)), b = Math.min(w, sx((ri + 1) * RW));
       var g = c.createLinearGradient(0, 0, 0, gt); g.addColorStop(0, R.sky[0]); g.addColorStop(1, R.sky[1]); c.fillStyle = g; c.fillRect(a, 0, b - a, gt);
     }
-    astros2D(c, w, gt, 0);   // la tira se mira desde el sur, hacia el norte
+    astros2D(c, w, gt, 0); nubes2D(c, w, gt, 0);   // la tira se mira desde el sur, hacia el norte
     VISTA2D = { mira: 0, suelo: true };
     for (ri = r0; ri <= r1; ri++) { R = REG[ri]; a = Math.max(0, sx(ri * RW)); b = Math.min(w, sx((ri + 1) * RW)); c.fillStyle = R.ground; c.fillRect(a, gt, b - a, h - gt); }
     suelo2D(c, w, h, gt, { scr: sx, camA: camX, vw: vw });   // suelo mojado, charcos y reflejos

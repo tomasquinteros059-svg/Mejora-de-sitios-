@@ -27,13 +27,14 @@
   M.PALETA_JUGADOR = {
     suelo: "#6A5E52", calle: "#A39580", vereda: "#C2B49C", agua: "#3F7FA6", muroCanal: "#8E8472", puente: "#B9B0A0",
     plaza: "#8FA05A", callejon: "#3A2A30", ventana: "#3C4A58", ventanaNoche: "#FFD27A", puerta: "#4A2E1E", farolPoste: "#2B2B33", farol: "#E9DCC0",
-    tronco: "#6B4423", copa: "#5E8C3A", torre: "#8A6A4A", techoTorre: "#5E8C7A", esfera: "#F3E9D2",
+    tronco: "#6B4423", copa: "#5E8C3A", pasto: "#6F9A3E", torre: "#8A6A4A", techoTorre: "#5E8C7A", esfera: "#F3E9D2",
     muro: function (b) { return b.wall; }, techo: function (b) { return b.roof; }, contorno: "#1B1410", tinte: null, ambiente: 0.12
   };
   M.PALETA_GUIA = {
     suelo: "#161A36", calle: "#22274A", vereda: "#2C3258", agua: "#1E3A5A", muroCanal: "#2A3050", puente: "#33405E",
     plaza: "#1F4A3E", callejon: "#2A1630", ventana: "#2A3A6A", ventanaNoche: "#8FE8F0", puerta: "#151830", farolPoste: "#151830", farol: "#5FE0E6",
     estacion: 0.45,   // el entorno del guía muestra la estación más tenue (su paleta es propia)
+    pasto: "#2A6050", luciernaga: "#8FE8F0",
     tronco: "#2A2440", copa: "#1F4A3E", torre: "#33405E", techoTorre: "#2A4A5E", esfera: "#BFF4F6",
     muro: function (b, HOUSE_C, TYPE_C) { return b.type === "casa" ? HOUSE_C[b.hue] : (TYPE_C[b.type] || "#3A3F70"); },
     techo: function (b) { return "#2A3060"; }, contorno: "#05060F", tinte: "rgba(30,40,120,.14)", ambiente: 1.1   // el guía ve aunque sea de noche
@@ -92,17 +93,29 @@
       L.caja(C.x, VEREDA, C.y, C.w, ta, C.h, paleta.torre, 1.2);
       L.piramide(C.x + C.w / 2, VEREDA + ta, C.y + C.h / 2, C.w + 6, 46, C.h + 6, paleta.techoTorre, 1.2);
       // árboles de la plaza (fuera de la torre)
-      var P = mundo.PLAZA, copas = [];
+      var P = mundo.PLAZA, copas = [], halosFarol = [];
       for (var ax = P.x + 24; ax < P.x + P.w - 10; ax += 48) for (var az = P.y + 22; az < P.y + P.h - 10; az += 44) {
         if (ax > C.x - 20 && ax < C.x + C.w + 20 && az > C.y - 20 && az < C.y + C.h + 20) continue;
-        L.caja(ax - 1, VEREDA, az - 1, 2, 9, 2, paleta.tronco, 0.5); copas.push({ x: ax, y: VEREDA + 13, z: az, r: 6.5, suelo: VEREDA });
+        L.tronco(ax, VEREDA, az, 0.8, 1.25, 10, paleta.tronco, 7); copas.push({ x: ax, y: VEREDA + 13, z: az, r: 6.5, suelo: VEREDA });
       }
+      // pasto de la plaza (fase 7): matas al azar, fijas, sin pisar la torre
+      var pasto = [], rp = 4242; function rnd() { rp = (rp * 16807) % 2147483647; return rp / 2147483647; }
+      for (var ip = 0; ip < 1400; ip++) {
+        var px = P.x + 4 + rnd() * (P.w - 8), pz = P.y + 4 + rnd() * (P.h - 8);
+        if (px > C.x - 6 && px < C.x + C.w + 6 && pz > C.y - 6 && pz < C.y + C.h + 6) continue;
+        pasto.push([px, VEREDA, pz]);
+      }
+      K.pasto(pasto, { color: paleta.pasto || "#5E8C3A", alto: 1.8 });
+      // luciérnagas sobre la plaza: noches de primavera y verano
+      var luc = []; for (ip = 0; ip < 60; ip++) luc.push([P.x + rnd() * P.w, VEREDA + 2 + rnd() * 6, P.y + rnd() * P.h]);
+      K.luces(luc, { color: paleta.luciernaga || "#DFFF8A", tam: 1.4, vuelan: true, brillo: function (E) { return E ? 0.15 + 0.85 * (E.pesos.verano + E.pesos.primavera * 0.7) : 1; } });
       // faroles en las esquinas
       mundo.VX.forEach(function (x) { mundo.HY.forEach(function (y) {
         if (Math.abs(y - CY) < 1) return;
         L.caja(x - T / 2 - 3, VEREDA, y - T / 2 - 3, 1, 17, 1, paleta.farolPoste, 0.4);
-        F.caja(x - T / 2 - 4.5, VEREDA + 17, y - T / 2 - 4.5, 4, 3.4, 4, paleta.farol, 0.5);
+        F.caja(x - T / 2 - 4.5, VEREDA + 17, y - T / 2 - 4.5, 4, 3.4, 4, paleta.farol, 0.5); halosFarol.push([x - T / 2 - 2.5, VEREDA + 18.7, y - T / 2 - 2.5]);
       }); });
+      K.luces(halosFarol, { color: paleta.ventanaNoche || "#FFD27A", tam: 34 });   // halo de cada farol (se nota más cuanto más oscuro)
       var ciudad = L.malla(matCiudad), casco = L.casco(matCasco), vent = V.malla(matVentanas), far = F.malla(matFaroles), farC = F.casco(matCasco);
       ciudad.castShadow = ciudad.receiveShadow = true; vent.receiveShadow = true; far.castShadow = true;
       escena.add(ciudad, casco, vent, far, farC);
