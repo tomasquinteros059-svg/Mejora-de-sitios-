@@ -1,0 +1,330 @@
+/* =========================================================
+ *  Salida · Mundo — Kit3D: lo que comparten todas las escenas 3D
+ *
+ *  La ciudad del Nivel 1 y las etapas (Mundo libre, Cielo al Infierno,
+ *  Nivel Dios, Gobierno) usan la misma "caja de herramientas":
+ *   - materiales de cómic (sombreado toon de 3 tonos + contorno),
+ *   - un Lote para fusionar muchas formas en UNA malla (pocas llamadas de dibujo),
+ *   - cielo, niebla, sol y luces que siguen al reloj único del mundo,
+ *   - figuras de personas con piernas y brazos que se mueven,
+ *   - extras (estrellas de objetivo, escudo, aviso de peligro),
+ *   - una cámara y la función que proyecta un punto 3D a la pantalla
+ *     (para dibujar encima, en 2D, globos de diálogo y rótulos).
+ *
+ *  Términos:
+ *   - Malla (mesh): forma 3D hecha de triángulos con un material.
+ *   - Sombreado "toon": cada cara se pinta con luz, base o sombra según hacia
+ *     dónde mira respecto del sol (estilo de cómic pintado).
+ *   - Casco invertido: copia un poco más grande de la forma, oscura y vista por
+ *     dentro; asoma solo en el borde → contorno de cómic.
+ *   - Cielo propio: las etapas de fantasía (Cielo, Infierno, Nivel Dios) tienen
+ *     su color de cielo; la hora solo lo aclara u oscurece, y la luz y las
+ *     sombras siguen saliendo del sol del reloj.
+ *
+ *  Coordenadas: X = este, Z = sur (la "y" del mapa), Y = altura.
+ * ========================================================= */
+(function (raiz) {
+  var M = raiz.Mundo = raiz.Mundo || {};
+
+  // Colores del cielo y de la luz según la altura del sol (interpolación continua, sin saltos)
+  var CIELO = [ // [altura del sol, cénit, horizonte]
+    [-18, "#05060F", "#0A0C1E"], [-12, "#0B1030", "#1E1838"], [-6, "#1E2456", "#5A3A70"], [0, "#3A3F86", "#E07A6A"],
+    [6, "#4F74C2", "#F4B27A"], [15, "#4A8FD8", "#CFE3F2"], [35, "#3E86D6", "#BFE0F5"]
+  ];
+  var LUZ = [ // [altura, color de la luz directa, intensidad directa, intensidad del cielo]
+    [-18, "#3A4A8A", 0, 0.75], [-6, "#5A5AA0", 0, 0.9], [0, "#FF7A3A", 0, 1.0], [4, "#FF9A50", 0.9, 1.0],
+    [10, "#FFC680", 1.7, 1.0], [25, "#FFF0D8", 2.3, 1.15], [60, "#FFFFFF", 2.6, 1.2]
+  ];
+
+  // Colores de las figuras especiales (el resto sale del "look" de cada persona)
+  var TONOS_FANTASMA = {
+    guia: { piel: "#7DB3E8", camisa: "#5E95D6", pant: "#4B3B2C", pelo: "#5A9BE0", zapato: "#5B3A1E", gafas: true, tanque: true, contorno: "#1F5F99" },
+    alma: { piel: "#E4E0F0", camisa: "#CFCBE4", pant: "#B8B4D0", pelo: "#A8A4C4", zapato: "#9894B4", gafas: false, tanque: false, contorno: "#5A5680" }
+  };
+
+  /**
+   * paleta: { contorno, tinte, ambiente, suelo, ventanaNoche }
+   * op:     { niebla: [cerca, lejos] }
+   */
+  function crear(THREE, paleta, op) {
+    op = op || {};
+    var col = new THREE.Color();
+    function lerpTabla(tabla, alt, i) {
+      if (alt <= tabla[0][0]) return tabla[0][i];
+      for (var k = 1; k < tabla.length; k++) if (alt <= tabla[k][0]) {
+        var a = tabla[k - 1], b = tabla[k], f = (alt - a[0]) / (b[0] - a[0]);
+        if (typeof a[i] === "number") return a[i] + (b[i] - a[i]) * f;
+        return new THREE.Color(a[i]).lerp(new THREE.Color(b[i]), f);
+      }
+      return tabla[tabla.length - 1][i];
+    }
+    function colorDe(x) { return x instanceof THREE.Color ? x : new THREE.Color(x); }
+
+    // Rampa de 3 tonos: sombra, base, luz
+    var rampa = new THREE.DataTexture(new Uint8Array([90, 175, 255]), 3, 1, THREE.RedFormat);
+    rampa.minFilter = rampa.magFilter = THREE.NearestFilter; rampa.needsUpdate = true;
+
+    // ── Geometrías con color por vértice ──
+    function pintar(g, c) {
+      col.set(c); var n = g.attributes.position.count, a = new Float32Array(n * 3);
+      for (var i = 0; i < n; i++) { a[i * 3] = col.r; a[i * 3 + 1] = col.g; a[i * 3 + 2] = col.b; }
+      g.setAttribute("color", new THREE.BufferAttribute(a, 3)); return g;
+    }
+    function sinIndice(g) { return g.index ? g.toNonIndexed() : g; }
+    // Contorno que "infla" la forma siguiendo sus normales (para formas redondas)
+    function matContorno(c, grosor) {
+      var m = new THREE.MeshBasicMaterial({ color: c, side: THREE.BackSide });
+      m.onBeforeCompile = function (s) { s.vertexShader = s.vertexShader.replace("#include <begin_vertex>", "vec3 transformed = position + normal * " + grosor.toFixed(3) + ";"); };
+      return m;
+    }
+
+    // Lote: junta muchas formas en una sola malla.
+    //  g = formas con color; h = cascos de caja (contorno exacto para cajas); n = formas redondas con contorno por normales
+    function Lote() { this.g = []; this.h = []; this.n = []; }
+    Lote.prototype.caja = function (x, y, z, sx, sy, sz, c, casco) {   // x,z: esquina; y: base
+      var g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x + sx / 2, y + sy / 2, z + sz / 2); this.g.push(sinIndice(pintar(g, c)));
+      if (casco) { var h = new THREE.BoxGeometry(sx + casco, sy + casco, sz + casco); h.translate(x + sx / 2, y + sy / 2, z + sz / 2); this.h.push(sinIndice(h)); }
+    };
+    Lote.prototype.piramide = function (cx, y, cz, sx, alto, sz, c, casco) {
+      var g = new THREE.ConeGeometry(1, 1, 4, 1); g.rotateY(Math.PI / 4); g.scale(sx / 1.414, alto, sz / 1.414); g.translate(cx, y + alto / 2, cz); this.g.push(sinIndice(pintar(g, c)));
+      if (casco) { var h = new THREE.ConeGeometry(1, 1, 4, 1); h.rotateY(Math.PI / 4); h.scale((sx + casco) / 1.414, alto + casco, (sz + casco) / 1.414); h.translate(cx, y + alto / 2 - casco * 0.2, cz); this.h.push(sinIndice(h)); }
+    };
+    Lote.prototype.esfera = function (cx, cy, cz, r, c, casco, sx, sy, sz) {
+      var g = new THREE.SphereGeometry(r, 8, 6); g.scale(sx || 1, sy || 1, sz || 1); g.translate(cx, cy, cz); this.g.push(sinIndice(pintar(g, c)));
+      if (casco) { var h = new THREE.SphereGeometry(r + casco, 8, 6); h.scale(sx || 1, sy || 1, sz || 1); h.translate(cx, cy, cz); this.h.push(sinIndice(h)); }
+    };
+    // Cualquier forma ya ubicada; con contorno = true se le dibuja borde por normales
+    Lote.prototype.forma = function (geom, c, contorno) {
+      var g = sinIndice(pintar(geom, c)); this.g.push(g);
+      if (contorno) this.n.push(g);
+    };
+    Lote.prototype.cilindro = function (cx, y, cz, rArriba, rAbajo, alto, c, contorno, lados) {
+      var g = new THREE.CylinderGeometry(rArriba, rAbajo, alto, lados || 10); g.translate(cx, y + alto / 2, cz); this.forma(g, c, contorno);
+    };
+    Lote.prototype.cono = function (cx, y, cz, r, alto, c, contorno, lados) {
+      var g = new THREE.ConeGeometry(r, alto, lados || 8); g.translate(cx, y + alto / 2, cz); this.forma(g, c, contorno);
+    };
+    Lote.prototype.vacio = function () { return !this.g.length; };
+    Lote.prototype.malla = function (mat) { return this.g.length ? new THREE.Mesh(THREE.mergeGeometries(this.g), mat) : new THREE.Group(); };
+    Lote.prototype.casco = function (mat) {
+      var grupo = new THREE.Group();
+      if (this.h.length) grupo.add(new THREE.Mesh(THREE.mergeGeometries(this.h), mat));
+      if (this.n.length) grupo.add(new THREE.Mesh(THREE.mergeGeometries(this.n), matBordeN));
+      return grupo;
+    };
+
+    var mat = {
+      base: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: rampa }),
+      ventanas: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: rampa, emissive: new THREE.Color(paleta.ventanaNoche || "#FFD27A"), emissiveIntensity: 0 }),
+      faroles: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: rampa, emissive: new THREE.Color(paleta.ventanaNoche || "#FFD27A"), emissiveIntensity: 0 }),
+      brillo: new THREE.MeshBasicMaterial({ vertexColors: true }),                       // sin sombra: fuego, lava, luces
+      casco: new THREE.MeshBasicMaterial({ color: paleta.contorno, side: THREE.BackSide })
+    };
+    var matBordeN = matContorno(paleta.contorno, 0.45);
+    mat.bordeN = matBordeN;
+
+    var escena = new THREE.Scene();
+    // Añade al escenario un lote: malla + contorno, con sombras
+    function agregar(lote, material, sombras) {
+      var m = lote.malla(material || mat.base), c = lote.casco(mat.casco);
+      if (sombras !== false) { m.castShadow = true; m.receiveShadow = true; }
+      escena.add(m, c); return m;
+    }
+
+    // ── Cielo: cúpula con degradado (cénit → horizonte) que acompaña a la cámara ──
+    var matCielo = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { cenit: { value: new THREE.Color("#4A8FD8") }, horizonte: { value: new THREE.Color("#CFE3F2") } },
+      vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: "uniform vec3 cenit; uniform vec3 horizonte; varying vec3 vP; void main(){ float h = clamp(vP.y, -0.2, 1.0); float k = pow(max(h,0.0), 0.55); gl_FragColor = vec4(mix(horizonte, cenit, k), 1.0); }"
+    });
+    var cupula = new THREE.Mesh(new THREE.SphereGeometry(3000, 24, 12), matCielo); cupula.renderOrder = -1; cupula.frustumCulled = false; escena.add(cupula);
+    var discoSol = (function () {
+      var cv = document.createElement("canvas"); cv.width = cv.height = 128; var c = cv.getContext("2d"), g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0, "rgba(255,255,240,1)"); g.addColorStop(0.28, "rgba(255,245,200,1)"); g.addColorStop(0.34, "rgba(255,220,150,.55)"); g.addColorStop(1, "rgba(255,200,120,0)");
+      c.fillStyle = g; c.fillRect(0, 0, 128, 128);
+      var s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthWrite: false, fog: false, transparent: true }));
+      s.scale.set(420, 420, 1); s.renderOrder = 0; escena.add(s); return s;
+    })();
+
+    var niebla = op.niebla || [380, 1900];
+    escena.fog = new THREE.Fog(0xCFE3F2, niebla[0], niebla[1]);    // perspectiva atmosférica: lo lejano se aclara hacia el horizonte
+    var cielo = new THREE.HemisphereLight(0xCFE3F2, 0x6A5E52, 1.0); escena.add(cielo);
+    escena.add(new THREE.AmbientLight(0x8FA8FF, paleta.ambiente || 0));
+    var sol = new THREE.DirectionalLight(0xFFFFFF, 2.2);
+    sol.castShadow = true; sol.shadow.mapSize.set(1024, 1024); sol.shadow.bias = -0.0008; sol.shadow.normalBias = 0.6;
+    var sc = sol.shadow.camera; sc.left = -170; sc.right = 170; sc.top = 170; sc.bottom = -170; sc.near = 10; sc.far = 1400;
+    escena.add(sol, sol.target);
+    var haciaSol = new THREE.Vector3(0, 1, 0), nocheK = 0;
+    var cieloReal = { cenit: new THREE.Color("#4A8FD8"), horizonte: new THREE.Color("#CFE3F2") };
+    var tmpA = new THREE.Color(), tmpB = new THREE.Color();
+
+    // ── Figuras (personas): piernas y brazos que se mueven, contorno por casco invertido ──
+    var matFig = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: rampa });
+    var matFant = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: rampa, transparent: true, opacity: 0.78 });
+    var matFigC = matContorno(paleta.contorno, 0.17), matFantC = {};
+    function contornoFantasma(c) { return matFantC[c] || (matFantC[c] = matContorno(c, 0.17)); }
+    function geo(lista) { return THREE.mergeGeometries(lista.map(sinIndice)); }
+    function cap(r, l, c, x, y, z) { var g = new THREE.CapsuleGeometry(r, l, 3, 8); g.translate(x || 0, y || 0, z || 0); return pintar(g, c); }
+    function esf(r, c, x, y, z, sx, sy, sz) { var g = new THREE.SphereGeometry(r, 10, 8); g.scale(sx || 1, sy || 1, sz || 1); g.translate(x || 0, y || 0, z || 0); return pintar(g, c); }
+    function cil(rt, rb, h, c, x, y, z) { var g = new THREE.CylinderGeometry(rt, rb, h, 10); g.translate(x || 0, y || 0, z || 0); return pintar(g, c); }
+    function colores(Lk, fantasma) {
+      if (fantasma) return TONOS_FANTASMA[fantasma === true ? "guia" : fantasma] || TONOS_FANTASMA.guia;
+      return { piel: Lk.skin || "#E0AC7E", camisa: Lk.police ? "#24345E" : (Lk.shirt || "#3A3A44"), pant: Lk.police ? "#1C2848" : (Lk.pants || "#2B2B33"), pelo: Lk.hair || "#1E1A18", zapato: "#2B2B33", gafas: !!Lk.goggles };
+    }
+    var aros = {};
+    function matAro(c) { return aros[c] || (aros[c] = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.75, depthWrite: false })); }
+    var geoAro = new THREE.RingGeometry(2.4, 3.1, 24); geoAro.rotateX(-Math.PI / 2);
+
+    // Modelo: mira hacia +X, pies en y = 0, ~7,6 unidades de alto (adulto)
+    function Figura() {
+      this.g = new THREE.Group(); this.cuerpo = new THREE.Group(); this.g.add(this.cuerpo);
+      this.id = null; this.firma = ""; this.px = null; this.pz = null; this.rumbo = 0; this.fase = 0; this.aro = null;
+      escena.add(this.g);
+    }
+    Figura.prototype.vestir = function (Lk, fantasma) {
+      var firma = JSON.stringify([Lk.skin, Lk.shirt, Lk.pants, Lk.hair, Lk.hat, Lk.police, Lk.hood, Lk.goggles, Lk.vest, Lk.alas, Lk.halo, Lk.cuernos, fantasma || false]);
+      if (firma === this.firma) return; this.firma = firma;
+      var cu = this.cuerpo;
+      while (cu.children.length) { var piv = cu.children.pop(); piv.children.forEach(function (m) { if (m.geometry && m.userData.propia) m.geometry.dispose(); }); }
+      var c = colores(Lk, fantasma), matP = fantasma ? matFant : matFig, matC = fantasma ? contornoFantasma(c.contorno) : matFigC;
+      function parte(geom, x, y, z) {
+        var m = new THREE.Mesh(geom, matP), h = new THREE.Mesh(geom, matC); m.castShadow = true; m.userData.propia = true;
+        var p = new THREE.Group(); p.position.set(x, y, z); p.add(m, h); cu.add(p); return p;
+      }
+      var cuerpo = [cap(1.1, 1.3, c.camisa, 0, 4.75, 0), cil(0.45, 0.5, 0.9, c.piel, 0, 6.3, 0), esf(1.05, c.piel, 0.05, 7.25, 0),
+        esf(0.16, "#1B1410", 0.95, 7.45, 0.36), esf(0.16, "#1B1410", 0.95, 7.45, -0.36), esf(0.2, c.piel, 1.1, 7.15, 0)];
+      if (Lk.hood && !fantasma) cuerpo.push(esf(1.25, c.camisa, -0.2, 7.4, 0, 1, 1.05, 1.05));
+      else cuerpo.push(esf(1.12, c.pelo, -0.18, 7.55, 0, 1, 0.8, 1.02));
+      if (Lk.vest && !fantasma) cuerpo.push(cap(1.14, 0.9, Lk.vest, -0.05, 4.9, 0));
+      if (Lk.police && !fantasma) cuerpo.push(cil(1.05, 1.1, 0.7, "#1C2848", 0, 8.3, 0), esf(0.2, "#F2C14E", 1.05, 5.4, 0.45));
+      if (Lk.hat === "bombin" && !fantasma) cuerpo.push(cil(1.75, 1.75, 0.2, "#2B2B33", 0, 8.1, 0), esf(0.95, "#2B2B33", 0, 8.2, 0, 1, 0.75, 1));
+      if (Lk.hat === "copa" && !fantasma) cuerpo.push(cil(1.75, 1.75, 0.2, "#2B2B33", 0, 8.1, 0), cil(0.95, 0.95, 2.2, "#2B2B33", 0, 9.3, 0), cil(0.97, 0.97, 0.4, "#8A3B2A", 0, 8.5, 0));
+      if (c.gafas) cuerpo.push(cil(1.1, 1.1, 0.35, "#B87333", 0, 7.9, 0), esf(0.42, "#9FD8E0", 0.85, 7.95, 0.42), esf(0.42, "#9FD8E0", 0.85, 7.95, -0.42));
+      if (c.tanque) cuerpo.push(cap(0.5, 2.4, "#B87333", -1.3, 5, 0));      // el guía steampunk lleva un tanque de latón
+      if (Lk.alas) { var ala = function (s) { var g = new THREE.SphereGeometry(1, 10, 8); g.scale(0.35, 2.6, 1.5); g.rotateX(s * 0.5); g.translate(-1.35, 5.6, s * 1.25); return pintar(g, "#FFFFFF"); }; cuerpo.push(ala(1), ala(-1)); }
+      if (Lk.halo) { var t = new THREE.TorusGeometry(0.9, 0.16, 6, 18); t.rotateX(Math.PI / 2); t.translate(-0.1, 8.75, 0); cuerpo.push(pintar(t, "#F2D16B")); }
+      if (Lk.cuernos) [0.45, -0.45].forEach(function (s) { var g = new THREE.ConeGeometry(0.24, 0.9, 6); g.rotateX(s > 0 ? -0.35 : 0.35); g.translate(0.2, 8.4, s); cuerpo.push(pintar(g, "#5A0E1E")); });
+      parte(geo(cuerpo), 0, 0, 0);
+      var pierna = function () { return geo([cap(0.55, 2.0, c.pant, 0, -1.55, 0), esf(0.55, c.zapato, 0.35, -3.2, 0, 1.6, 0.6, 1)]); };
+      var brazo = function () { return geo([cap(0.4, 1.9, c.camisa, 0, -1.3, 0), esf(0.42, c.piel, 0, -2.7, 0)]); };
+      this.pi = parte(pierna(), 0, 3.4, 0.6); this.pd = parte(pierna(), 0, 3.4, -0.6);
+      this.bi = parte(brazo(), 0, 6.0, 1.45); this.bd = parte(brazo(), 0, 6.0, -1.45);
+    };
+    Figura.prototype.poner = function (a, dt) {
+      var x = a.x, z = a.y, mov = this.px == null ? 0 : Math.hypot(x - this.px, z - this.pz), obj = null;
+      if (a.rumbo != null) obj = a.rumbo;
+      else if (mov > 0.02) obj = Math.atan2(z - this.pz, x - this.px);
+      if (obj != null) {
+        if (this.px == null || a.girarYa) this.rumbo = obj;
+        else { var d = obj - this.rumbo; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; this.rumbo += d * Math.min(1, dt * 12); }
+      }
+      this.fase = a.fase != null ? a.fase : this.fase + mov * 0.55;
+      var anda = a.anda != null ? a.anda : mov > 0.02, sw = anda ? Math.sin(this.fase) * 0.6 : 0;
+      this.pi.rotation.z = sw; this.pd.rotation.z = -sw; this.bi.rotation.z = -sw * 0.8; this.bd.rotation.z = sw * 0.8;
+      if (a.vuela) { this.bi.rotation.x = -0.9; this.bd.rotation.x = 0.9; } else { this.bi.rotation.x = 0; this.bd.rotation.x = 0; }
+      this.g.position.set(x, a.alto || 0, z); this.cuerpo.rotation.y = -this.rumbo;
+      var e = a.escala || 1; this.g.scale.set(e, e, e);
+      if (a.aro) {
+        if (!this.aro) { this.aro = new THREE.Mesh(geoAro, matAro(a.aro)); this.aro.renderOrder = 1; this.g.add(this.aro); }
+        this.aro.material = matAro(a.aro); this.aro.visible = true; this.aro.position.y = 0.15;   // a los pies (si vuela, es su plataforma de luz)
+      } else if (this.aro) this.aro.visible = false;
+      this.px = x; this.pz = z; this.g.visible = true;
+    };
+    var figuras = {}, libres = [];
+
+    // ── Extras: estrellas de objetivo, escudo, aviso de peligro ──
+    var matEstrella = new THREE.MeshToonMaterial({ color: "#FFB547", gradientMap: rampa, emissive: new THREE.Color("#FFB547"), emissiveIntensity: 0.35 });
+    var geoEstrella = new THREE.OctahedronGeometry(3.2), matEstrellaC = matContorno(paleta.contorno, 0.25), estrellas = [];
+    function estrella(i) {
+      if (!estrellas[i]) { var e = new THREE.Mesh(geoEstrella, matEstrella); e.add(new THREE.Mesh(geoEstrella, matEstrellaC)); escena.add(e); estrellas[i] = e; }
+      return estrellas[i];
+    }
+    var escudo = new THREE.Mesh(new THREE.SphereGeometry(6, 16, 12), new THREE.MeshBasicMaterial({ color: "#5FE0E6", transparent: true, opacity: 0.22, depthWrite: false })); escudo.visible = false; escena.add(escudo);
+    var aviso = (function () {
+      var cv = document.createElement("canvas"); cv.width = 64; cv.height = 96; var c = cv.getContext("2d");
+      c.font = "900 84px Unbounded, sans-serif"; c.textAlign = "center"; c.lineWidth = 10; c.strokeStyle = "#1B1410"; c.strokeText("!", 32, 82); c.fillStyle = "#C8302C"; c.fillText("!", 32, 82);
+      return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false, transparent: true });
+    })();
+    var avisos = [];
+
+    var camara = new THREE.PerspectiveCamera(55, 1, 0.5, 5000), vec = new THREE.Vector3();
+
+    var K = {
+      THREE: THREE, escena: escena, Lote: Lote, mat: mat, rampa: rampa, pintar: pintar, contorno: matContorno, agregar: agregar,
+      tinte: paleta.tinte || null,
+      alLuz: [],              // funciones (posSol, foto, nocheK) que la escena agrega para sus luces propias
+      cieloPropio: null,      // función (cam) → { cenit, horizonte } para las etapas de fantasía
+      // Luz y cielo desde la posición del sol (se llama solo cuando el reloj avanzó lo suficiente)
+      ponerLuz: function (posSol, foto) {
+        var alt = posSol.altura;
+        cieloReal.cenit.copy(colorDe(lerpTabla(CIELO, alt, 1))); cieloReal.horizonte.copy(colorDe(lerpTabla(CIELO, alt, 2)));
+        matCielo.uniforms.cenit.value.copy(cieloReal.cenit); matCielo.uniforms.horizonte.value.copy(cieloReal.horizonte);
+        escena.fog.color.copy(cieloReal.horizonte);
+        sol.color.copy(colorDe(lerpTabla(LUZ, alt, 1))); sol.intensity = lerpTabla(LUZ, alt, 2);
+        cielo.color.copy(cieloReal.cenit).lerp(cieloReal.horizonte, 0.35); cielo.groundColor.set(paleta.suelo || "#6A5E52").multiplyScalar(0.8); cielo.intensity = lerpTabla(LUZ, alt, 3);
+        haciaSol.set(posSol.hacia.este, posSol.hacia.arriba, posSol.hacia.sur).normalize();
+        nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
+        mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
+        discoSol.visible = alt > -3; discoSol.material.color.copy(sol.color).lerp(new THREE.Color("#FFFFFF"), 0.4);
+        K.alLuz.forEach(function (f) { f(posSol, foto, nocheK); });
+      },
+      // Actores visibles en ESTE entorno (el juego ya filtró quién puede verse)
+      ponerActores: function (lista, dt) {
+        var vivos = {};
+        lista.forEach(function (a) {
+          var f = figuras[a.id]; if (!f) { f = figuras[a.id] = libres.pop() || new Figura(); f.px = null; }
+          f.id = a.id; f.vestir(a.L, a.fantasma); f.poner(a, dt); vivos[a.id] = f;
+        });
+        Object.keys(figuras).forEach(function (id) { if (!vivos[id]) { var f = figuras[id]; f.g.visible = false; delete figuras[id]; libres.push(f); } });
+        avisos.forEach(function (s) { s.visible = false; }); var na = 0;
+        lista.forEach(function (a) { if (!a.amenaza) return; var s = avisos[na] || (avisos[na] = new THREE.Sprite(aviso)); if (!s.parent) escena.add(s); s.scale.set(3.4, 5.1, 1); s.position.set(a.x, (a.alto || 0) + 12.5 * (a.escala || 1), a.y); s.visible = true; na++; });
+      },
+      // { t, objetivo | objetivos: [{x, y, alto?}], escudo: {x, y, alto?} }
+      ponerExtras: function (o) {
+        var lista = o.objetivos || (o.objetivo ? [o.objetivo] : []);
+        estrellas.forEach(function (e) { e.visible = false; });
+        lista.forEach(function (p, i) { var e = estrella(i); e.visible = true; e.position.set(p.x, (p.alto != null ? p.alto : 16) + Math.sin(o.t * 3 + i) * 1.5, p.y); e.rotation.y = o.t * 1.6; });
+        escudo.visible = !!o.escudo; if (o.escudo) escudo.position.set(o.escudo.x, 4.5 + (o.escudo.alto || 0), o.escudo.y);
+      },
+      // Dibuja con la cámara pedida en el renderizador compartido (viewport de w×h píxeles)
+      dibujar: function (renderer, cam, w, h) {
+        camara.fov = cam.fov || 55; camara.aspect = w / h; camara.updateProjectionMatrix();
+        camara.position.set(cam.pos[0], cam.pos[1], cam.pos[2]); camara.lookAt(cam.mira[0], cam.mira[1], cam.mira[2]);
+        camara.updateMatrixWorld();
+        cupula.position.copy(camara.position);
+        discoSol.position.copy(camara.position).addScaledVector(haciaSol, 2400);
+        if (K.cieloPropio) {   // cielo de fantasía: su color, aclarado u oscurecido por la hora
+          var cp = K.cieloPropio(cam), luz = 0.42 + 0.58 * (1 - nocheK);
+          tmpA.copy(colorDe(cp.cenit)).multiplyScalar(luz).lerp(cieloReal.cenit, 0.18);
+          tmpB.copy(colorDe(cp.horizonte)).multiplyScalar(luz).lerp(cieloReal.horizonte, 0.18);
+          matCielo.uniforms.cenit.value.copy(tmpA); matCielo.uniforms.horizonte.value.copy(tmpB); escena.fog.color.copy(tmpB);
+        }
+        // la sombra sigue a lo que se mira: cubre ~340 unidades alrededor
+        var fx = cam.mira[0], fz = cam.mira[2];
+        sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaSol.x * 700, haciaSol.y * 700, fz + haciaSol.z * 700);
+        sol.castShadow = haciaSol.y > 0.02;
+        renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h); renderer.setScissorTest(true);
+        // primer plano: quien se cruce entre la cámara y el personaje se oculta solo en esta toma
+        var ocultos = [], yo = figuras[cam.sigue || "yo"];
+        if (cam.despejar && yo) {
+          var dYo = camara.position.distanceTo(yo.g.position);
+          Object.keys(figuras).forEach(function (id) { var f = figuras[id]; if (f !== yo && f.g.visible && camara.position.distanceTo(f.g.position) < dYo + 2) { f.g.visible = false; ocultos.push(f); } });
+        }
+        renderer.render(escena, camara);
+        ocultos.forEach(function (f) { f.g.visible = true; });
+      },
+      // Punto 3D → fracción de la pantalla (0..1) en la última toma; null si queda detrás de la cámara
+      proyectar: function (x, y, z) {
+        vec.set(x, y, z).project(camara);
+        if (vec.z > 1 || vec.z < -1) return null;
+        return { x: (vec.x + 1) / 2, y: (1 - vec.y) / 2 };
+      },
+      noche: function () { return nocheK; },
+      sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
+    };
+    return K;
+  }
+
+  M.Kit3D = { crear: crear, CIELO: CIELO, LUZ: LUZ };
+})(typeof window !== "undefined" ? window : globalThis);

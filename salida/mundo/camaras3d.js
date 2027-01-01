@@ -12,6 +12,12 @@
  *   arriba  → plano general desde lo alto, la calle y las manzanas
  *   cara    → primer plano de frente a la cara
  *   vigia   → el guía mira la ciudad desde muy alto (ve varias manzanas)
+ *   perfil  → de costado y a media distancia, como una historieta de lado
+ *             (en las etapas que son un camino de oeste a este)
+ *   lejos   → perfil alejado: se ve un buen tramo del camino
+ *  El foco puede traer:
+ *   alto  → el personaje vuela o flota: la cámara sube con él
+ *   zoom  → aleja (>1) o acerca (<1) la cámara sin cambiar el ángulo
  *  Si entre el personaje y la cámara hay un edificio, la cámara se acerca
  *  hasta quedar fuera del muro (así nunca queda "dentro" de una casa).
  * ========================================================= */
@@ -23,26 +29,29 @@
     lateral: { atras: 4, alto: 7.5, lado: -17, mira: 6, miraAlto: 4.8, fov: 62, choca: true, despejar: true },
     arriba: { atras: 80, alto: 190, lado: 0, mira: 15, miraAlto: 0, fov: 42, choca: false },
     vigia: { atras: 170, alto: 340, lado: 0, mira: 30, miraAlto: 0, fov: 42, choca: false },
-    cara: { atras: -15, alto: 7.3, lado: 1.2, mira: 0, miraAlto: 6.6, fov: 34, choca: false, despejar: true }
+    cara: { atras: -15, alto: 7.3, lado: 1.2, mira: 0, miraAlto: 6.6, fov: 34, choca: false, despejar: true },
+    perfil: { atras: 46, alto: 13, lado: 0, mira: 0, miraAlto: 6.5, fov: 48, choca: false },
+    lejos: { atras: 110, alto: 34, lado: 0, mira: 0, miraAlto: 8, fov: 48, choca: false }
   };
 
   /**
-   * foco: { x, y, rumbo }  (mapa; rumbo en radianes, 0 = este, π/2 = sur)
+   * foco: { x, y, rumbo, alto?, zoom? }  (mapa; rumbo en radianes, 0 = este, π/2 = sur)
    * bloqueado(x, y): true si ese punto del mapa está dentro de un edificio
    */
   function colocar(modo, foco, bloqueado) {
     var m = MODOS[modo] || MODOS.detras, fx = Math.cos(foco.rumbo), fy = Math.sin(foco.rumbo);   // hacia adelante
     var rx = -fy, ry = fx;                                                                          // hacia la derecha
-    var dx = -fx * m.atras + rx * m.lado, dy = -fy * m.atras + ry * m.lado, k = 1;
+    var z = foco.zoom || 1, sube = foco.alto || 0;
+    var dx = (-fx * m.atras + rx * m.lado) * z, dy = (-fy * m.atras + ry * m.lado) * z, k = 1;
     if (m.choca && bloqueado) {
       var pasos = 24;
       for (var i = 1; i <= pasos; i++) { var t = i / pasos; if (bloqueado(foco.x + dx * t, foco.y + dy * t)) { k = Math.max(0.18, (i - 1.5) / pasos); break; } }
     }
     var cx = foco.x + dx * k, cy = foco.y + dy * k;
     return {
-      pos: [cx, m.alto * (0.55 + 0.45 * k), cy],
-      mira: [foco.x + fx * m.mira, m.miraAlto, foco.y + fy * m.mira],
-      fov: m.fov, modo: modo, despejar: !!m.despejar
+      pos: [cx, sube + m.alto * z * (0.55 + 0.45 * k), cy],
+      mira: [foco.x + fx * m.mira, sube + m.miraAlto, foco.y + fy * m.mira],
+      fov: m.fov, modo: modo, despejar: !!m.despejar, zoom: z
     };
   }
 
