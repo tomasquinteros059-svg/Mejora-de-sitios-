@@ -20,7 +20,8 @@
   Necesita servirse por http (los modelos se cargan aparte):  cd salida && python3 -m http.server
   y abrir http://localhost:8000/muestra-realista.html
   Parámetros: ?modelo=Male_Adult_17|Male_Adult_04|Male_Adult_08 &cam=detras|hombro|cuerpo|cara|espalda
-              &dia=15 &hora=10 &anim=caminar|esperar &t=segundos (congela el tiempo en ese instante) &nub=0.3
+              &dia=15 &hora=10 &anim=caminar|esperar &t=segundos (congela el tiempo en ese instante)
+              &clima=seco|lluvia|mojado (como el panel del juego) &luna=edad lunar en días
 -->
 <div id="carga">Cargando…</div>
 <div id="barra"></div>
@@ -31,7 +32,11 @@
 <script src="mundo/noche.js"></script>
 <script src="mundo/camaras3d.js"></script>
 <script src="mundo/luz.js"></script>
+<script src="mundo/estaciones.js"></script>
+<script src="mundo/clima.js"></script>
+<script src="mundo/humedad.js"></script>
 <script src="mundo/texturas.js"></script>
+<script src="mundo/ambiente.js"></script>
 <script src="mundo/realista.js"></script>
 <script src="mundo/personas3d.js"></script>
 <script>
@@ -39,7 +44,10 @@
   var Q = new URLSearchParams(location.search), num = function (k, d) { var v = parseFloat(Q.get(k)); return isNaN(v) ? d : v; };
   var modelo = Q.get("modelo") || "Male_Adult_17", cam = Q.get("cam") || "detras", anim = Q.get("anim") || "caminar";
   var R = Mundo.Realista, E = R.E, T = THREE;
-  var reloj = new Mundo.RelojMundo(Mundo.CONFIG); reloj.irADiaDelAnio(num("dia", 15)); reloj.fijarMinutoDelDia(num("hora", 10) * 60);
+  var reloj = new Mundo.RelojMundo(Mundo.CONFIG); reloj.irADiaDelAnio(num("dia", 15)); if (Q.has("luna")) reloj.irAEdadLunar(num("luna", 0)); reloj.fijarMinutoDelDia(num("hora", 10) * 60);
+  // clima como lo fuerza el panel del juego: seco (4 días sin lluvia), lloviendo, o recién paró (mojado)
+  var C = Mundo.Clima, modo = Q.get("clima") || "seco"; C.tramos = [];
+  if (modo === "mojado") { C.poner("lluvia", reloj.t - 6 * 3600); C.poner("seco", reloj.t - 1800); } else if (modo === "lluvia") C.poner("lluvia", reloj.t - 3 * 3600); else C.poner("seco", reloj.t - 96 * 3600);
 
   var lienzo = document.createElement("canvas"); document.body.prepend(lienzo);
   var renderer = new T.WebGLRenderer({ canvas: lienzo, antialias: true, powerPreference: "high-performance" });
@@ -61,10 +69,21 @@
   var pts = []; for (var i = 0; i < 70; i++) pts.push([ax + (Math.sin(i * 12.9) * 0.5) * 1.1 * E, 0.6, az + (Math.cos(i * 7.3) * 0.5) * 1.1 * E]);
   escena.add(R.pasto(pts, { alto: 0.16 }));
 
+  // faroles a ambos lados (cada 14 m, alternados) y lluvia
+  var fs = []; for (var fx = -40 * E; fx <= 40 * E; fx += 14 * E) { fs.push([fx, 3.9 * E, -1]); fs.push([fx + 7 * E, -3.9 * E, 1]); }
+  var faroles = Mundo.Ambiente.crearFaroles(fs, { focos: 4 }); escena.add(faroles.grupo);
+  var lluvia = Mundo.Ambiente.crearLluvia(6000); escena.add(lluvia.malla);
+
   var persona = null, contacto = R.sombraContacto(0.55 * E); escena.add(contacto);
   var carga = document.getElementById("carga");
-  Mundo.Personas.cargar("mundo/modelos/", [modelo]).then(function () {
-    persona = Mundo.Personas.crear(modelo, { alto: 7.6 }); escena.add(persona.raiz);
+  // el protagonista lo elige el jugador (A, B o C); se carga solo el elegido
+  function ponerModelo(nombre) {
+    return Mundo.Personas.cargar("mundo/modelos/", [nombre]).then(function () {
+      if (persona) escena.remove(persona.raiz);
+      modelo = nombre; persona = Mundo.Personas.crear(nombre, { alto: 7.6 }); escena.add(persona.raiz);
+    });
+  }
+  ponerModelo(modelo).then(function () {
     carga.style.opacity = 0; setTimeout(function () { carga.remove(); }, 450);
     window.__muestra.listo = true;
   }).catch(function (e) { carga.textContent = "No se pudo cargar el modelo: " + e.message; console.error(e); });
@@ -90,8 +109,10 @@
     if (!fijo) t += Math.min(0.1, (ahora - antes) / 1000); antes = ahora;
     var foto = reloj.foto(), v = persona && anim === "caminar" ? persona.vCaminar : 0;
     var dist = v * t, px = -12 * E + (dist % (26 * E)), py = zVereda, foco = { x: px, y: py, rumbo: 0 };
-    luz.poner(foto, { x: px, z: py }, { nubosidad: num("nub", 0.3) });
-    R.viento.value = foto.t * 0 + t;      // el viento sigue al reloj de la muestra
+    var amb = Mundo.Ambiente.calcular(foto), res = luz.poner(foto, { x: px, z: py }, amb);
+    var noche = Mundo.Ambiente.aplicar(renderer, escena, amb, res, t, lluvia, camara);
+    faroles.poner(noche, { x: px, z: py }); R.ponerEstacion(amb.estacion);
+    R.viento.value = t * (1 + 2 * amb.lluvia);      // el viento sigue al reloj de la muestra
     if (persona) persona.poner({ x: px, y: 0.13 * E, z: py, rumbo: 0, distancia: dist, velocidad: v, tiempo: t, semilla: 0 });
     contacto.position.set(px, 0.15 * E + 0.02, py);
     ponerCamara(foco);
@@ -107,6 +128,11 @@
   [["detras", "Detrás"], ["hombro", "Hombro"], ["cuerpo", "Cuerpo"], ["cara", "Cara"], ["espalda", "Espalda"]].forEach(function (b) {
     var e = document.createElement("button"); e.textContent = b[1]; if (b[0] === cam) e.className = "on";
     e.onclick = function () { cam = b[0]; [].forEach.call(barra.children, function (x) { x.className = ""; }); e.className = "on"; if (fijo) { window.__muestra.dibujado = false; requestAnimationFrame(cuadro); } };
+    barra.appendChild(e);
+  });
+  [["Male_Adult_17", "A"], ["Male_Adult_04", "B"], ["Male_Adult_08", "C"]].forEach(function (b) {
+    var e = document.createElement("button"); e.textContent = "Protagonista " + b[1]; e.dataset.m = b[0]; if (b[0] === modelo) e.className = "on";
+    e.onclick = function () { ponerModelo(b[0]).then(function () { [].forEach.call(barra.querySelectorAll("[data-m]"), function (x) { x.className = x.dataset.m === modelo ? "on" : ""; }); if (fijo) { window.__muestra.dibujado = false; requestAnimationFrame(cuadro); } }); };
     barra.appendChild(e);
   });
   if (Q.has("sinbarra")) barra.remove();

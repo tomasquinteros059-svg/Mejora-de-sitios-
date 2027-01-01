@@ -7,7 +7,7 @@ export { WebGLRenderer, Scene, PerspectiveCamera, OrthographicCamera, Group, Mes
   MeshStandardMaterial, MeshPhysicalMaterial, PMREMGenerator, ACESFilmicToneMapping, AgXToneMapping, NoToneMapping, LinearSRGBColorSpace,
   AnimationMixer, AnimationClip, LoopRepeat, SkinnedMesh, Bone, Box3, Sphere, Vector2, InstancedBufferAttribute, DynamicDrawUsage,
   ClampToEdgeWrapping, LinearFilter, LinearMipmapLinearFilter, MirroredRepeatWrapping, CubeCamera, WebGLCubeRenderTarget, WebGLRenderTarget, HalfFloatType,
-  LoadingManager, TextureLoader, Texture, Frustum } from "three";
+  LoadingManager, TextureLoader, Texture, Frustum, SpotLight, PointLight, AdditiveBlending, NormalBlending } from "three";
 export { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 export { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 export * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";

@@ -32,7 +32,7 @@
   // Cúpula con degradado (cénit → horizonte, más cálido del lado del sol), disco y halo del sol,
   // nubes de ruido y, bajo el horizonte, el color del suelo (para los reflejos del entorno).
   var GLSL_CIELO = [
-    "uniform vec3 uCenit, uHorizonte, uHorizonteSol, uHalo, uSuelo, uSol, uNubeLuz, uNubeSombra; uniform float uHaloFuerza, uDisco, uNubes, uBrillo; uniform vec2 uDeriva;",
+    "uniform vec3 uCenit, uHorizonte, uHorizonteSol, uHalo, uSuelo, uSol, uNubeLuz, uNubeSombra, uLuna; uniform float uHaloFuerza, uDisco, uNubes, uBrillo, uOscuridad, uLunaFase; uniform vec2 uDeriva;",
     "varying vec3 vDir;",
     "float hashN(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }",
     "float ruidoN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(hashN(i), hashN(i+vec2(1,0)), f.x), mix(hashN(i+vec2(0,1)), hashN(i+vec2(1,1)), f.x), f.y); }",
@@ -45,6 +45,12 @@
     "  float cs = max(0.0, dot(d, normalize(uSol)));",
     "  c += uHalo * uHaloFuerza * (pow(cs, 8.0) * 0.6 + pow(cs, 64.0) * 0.8);",
     "  c += uHalo * uDisco * smoothstep(0.9995, 0.99975, cs) * 12.0;",
+    "  // estrellas (se encienden con la oscuridad) y luna con su halo",
+    "  vec3 q = d * 300.0; vec3 ci = floor(q); float hs = fract(sin(dot(ci, vec3(12.9898, 78.233, 37.719))) * 43758.5453);",
+    "  float est = step(0.9965, hs) * smoothstep(0.5, 0.0, length(fract(q) - 0.5)) * (0.5 + 0.5 * fract(hs * 91.0));",
+    "  c += vec3(0.85, 0.9, 1.0) * est * uOscuridad * smoothstep(0.02, 0.15, h) * 1.6;",
+    "  float cl = max(0.0, dot(d, normalize(uLuna)));",
+    "  c += vec3(0.9, 0.93, 1.0) * (smoothstep(0.99985, 0.99992, cl) * 3.0 * (0.35 + 0.65 * uLunaFase) + pow(cl, 90.0) * 0.18 * uLunaFase) * smoothstep(-0.02, 0.03, uLuna.y) * max(uOscuridad, 0.15);",
     "  if (h > 0.0) {",
     "    vec2 uv = d.xz / (h + 0.12) * 0.9 + uDeriva;",
     "    float f = (fbm(uv) - 0.48) * 2.2 + 0.5, umbral = mix(0.66, 0.12, uNubes);",
@@ -64,7 +70,7 @@
     var T = raiz.THREE, C = function (h) { return new T.Color(h || "#000000"); };
     var U = { uCenit: { value: C() }, uHorizonte: { value: C() }, uHorizonteSol: { value: C() }, uHalo: { value: C() }, uSuelo: { value: C("#5A5550") },
       uSol: { value: new T.Vector3(0, 1, 0) }, uNubeLuz: { value: C("#FFFFFF") }, uNubeSombra: { value: C("#8A94A8") }, uHaloFuerza: { value: 0 }, uDisco: { value: 1 },
-      uNubes: { value: 0.3 }, uBrillo: { value: 1.0 }, uDeriva: { value: new T.Vector2() } };
+      uNubes: { value: 0.3 }, uBrillo: { value: 1.0 }, uDeriva: { value: new T.Vector2() }, uLuna: { value: new T.Vector3(0, -1, 0) }, uLunaFase: { value: 0 }, uOscuridad: { value: 0 } };
     var mat = new T.ShaderMaterial({ uniforms: U, side: T.BackSide, depthWrite: false, fog: false,
       vertexShader: "varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }",
       fragmentShader: GLSL_CIELO });
@@ -98,6 +104,7 @@
       dirSol.set(h.este, h.arriba, h.sur).normalize();
       var U = cielo.U, nub = amb.nubosidad == null ? 0.3 : amb.nubosidad;
       U.uCenit.value.set(I.cenit); U.uHorizonte.value.set(I.horizonte); U.uHorizonteSol.value.set(I.horizonteSol); U.uHalo.value.set(I.halo);
+      U.uBrillo.value = 1 - 0.28 * (amb.lluvia || 0);   // cielo de lluvia: más apagado
       U.uHaloFuerza.value = I.haloFuerza; U.uDisco.value = I.discoVisible ? 1 : 0; U.uSol.value.copy(dirSol); U.uNubes.value = Math.max(0.12, nub);
       U.uDeriva.value.set((foto.t % (7 * 86400)) * 0.00012, (foto.t % (7 * 86400)) * 0.00005);
       var luzNube = M.Iluminacion.mezclar(M.Iluminacion.mezclar(I.luz, "#FFFFFF", 0.5), "#000000", Math.min(0.92, I.oscuridad * 0.9));
@@ -105,14 +112,23 @@
       U.uSuelo.value.set(M.Iluminacion.mezclar("#5A5550", "#000000", I.oscuridad * 0.9));
       // sol: intensidad física aproximada; bajo el horizonte no hay luz directa (queda el cielo)
       var arriba = Math.max(0, Math.min(1, (ps.altura + 1) / 4));
-      sol.color.set(I.luz); sol.intensity = 1.45 * I.intensidad * arriba;
+      // atardecer: luz cálida, pero mezclada con blanco para no teñir todo de rojo
+      sol.color.set(M.Iluminacion.mezclar(I.luz, "#FFF2E2", 0.3)); sol.intensity = 1.45 * I.intensidad * arriba;
+      var dir = dirSol;
+      // de noche la luz directa es la de la luna (azulada, débil, según su fase y altura)
+      U.uOscuridad.value = I.oscuridad; U.uLunaFase.value = L ? L.fraccion : 0;
+      if (L) U.uLuna.value.set(L.hacia.este, L.hacia.arriba, L.hacia.sur).normalize();
+      if (arriba <= 0.02 && L && L.altura > 0) {
+        dir = U.uLuna.value; sol.color.set("#A8BCE8");
+        sol.intensity = 0.32 * (0.25 + 0.75 * L.fraccion) * Math.min(1, L.altura / 12) * (1 - 0.8 * nub);
+      }
       var fx = foco ? foco.x : 0, fz = foco ? foco.z : 0;
-      sol.target.position.set(fx, 0, fz); sol.position.set(fx + dirSol.x * 120 * E, dirSol.y * 120 * E, fz + dirSol.z * 120 * E);
-      sol.castShadow = arriba > 0.02;
+      sol.target.position.set(fx, 0, fz); sol.position.set(fx + dir.x * 120 * E, dir.y * 120 * E, fz + dir.z * 120 * E);
+      sol.castShadow = sol.intensity > 0.02;
       escena.environmentIntensity = 0.55 + 0.45 * I.intensidadCielo * (1 - I.oscuridad * 0.85);
       escena.fog.color.set(M.Iluminacion.mezclar(I.horizonte, I.cenit, 0.16));
       // el entorno se rehace solo si la luz cambió bastante (altura del sol en pasos de 1,5°, nubes en pasos de 0,1)
-      var clave = Math.round(ps.altura / 1.5) + ":" + Math.round(ps.azimut / 6) + ":" + Math.round(nub * 10) + ":" + Math.round((L ? L.altura : 0) / 5);
+      var clave = Math.round(ps.altura / 1.5) + ":" + Math.round(ps.azimut / 6) + ":" + Math.round(nub * 10) + ":" + Math.round((L ? L.altura : 0) / 5) + ":" + Math.round((amb.niebla || 0) * 5);
       if (clave !== claveEntorno) {
         claveEntorno = clave; var viejo = entorno;
         U.uDisco.value = 0;                                           // el disco del sol no va en el entorno (lo pone la luz directa)
@@ -167,6 +183,13 @@
       tierra: X.material("hormigon", { tinte: "#6A5440", relieve: 2 }), cesped: X.material("cesped"),
       pasto: new T.MeshStandardMaterial({ color: "#5E8A34", roughness: 0.85, side: T.DoubleSide }),
     };
+    // con lluvia se mojan: el suelo junta charcos; muros y techos solo se oscurecen y brillan
+    var A = M.Ambiente;
+    if (A) {
+      ["asfalto", "baldosa", "hormigon"].forEach(function (k) { A.mojable(MAT[k], { charcos: true, absorbe: 0.5 }); });
+      ["ladrillo", "estuco", "estucoRosa", "piedra", "madera", "tejas", "tierra", "corteza"].forEach(function (k) { A.mojable(MAT[k], { absorbe: 0.4 }); });
+      A.mojable(MAT.cesped, { absorbe: 0.25 });
+    }
     return MAT;
   }
 
@@ -232,6 +255,8 @@
     var s = op.mira || -1, x0 = op.x0, x1 = op.x1, zf = op.z, fondo = (op.fondo || 10) * E, hp = (op.altoPiso || 3.2) * E, pisos = op.pisos || 2;
     var esp = 0.32 * E, zi = zf - s * esp, zb = zf - s * fondo, H = hp * pisos, zMin = Math.min(zf, zb), zMax = Math.max(zf, zb);
     var muro = new Lote(m[op.material || "ladrillo"]), piedra = new Lote(m.piedra), marco = new Lote(m.marco), vidrio = new Lote(m.vidrio), madera = new Lote(m.madera);
+    // de noche algunas ventanas tienen la luz prendida (cuáles, según su número: siempre las mismas)
+    var V = M.Ambiente ? M.Ambiente.materialesVentana() : null, luzC = new Lote(V ? V.calida : m.vidrio), luzF = new Lote(V ? V.fria : m.vidrio), nVent = 0, sem = op.semilla || Math.round(x0 * 7 + zf * 3);
     var zA = Math.min(zf, zi), zB = Math.max(zf, zi);
     // cuerpo (muros laterales y trasero)
     muro.caja(x0, 0, Math.min(zi, zb), x0 + esp, H, Math.max(zi, zb)).caja(x1 - esp, 0, Math.min(zi, zb), x1, H, Math.max(zi, zb)).caja(x0, 0, Math.min(zb, zb + s * esp), x1, H, Math.max(zb, zb + s * esp));
@@ -266,7 +291,8 @@
             .caja(v.a, v.y1 - t, Math.min(zm, zv), v.b, v.y1, Math.max(zm, zv)).caja(v.a, v.y0, Math.min(zm, zv), v.b, v.y0 + t, Math.max(zm, zv))
             .caja((v.a + v.b) / 2 - t / 2, v.y0, Math.min(zm, zv), (v.a + v.b) / 2 + t / 2, v.y1, Math.max(zm, zv))
             .caja(v.a, v.y0 + (v.y1 - v.y0) * 0.62, Math.min(zm, zv), v.b, v.y0 + (v.y1 - v.y0) * 0.62 + t * 0.8, Math.max(zm, zv));
-          vidrio.caja(v.a + t, v.y0 + t, Math.min(zv, zv - s * 0.02 * E), v.b - t, v.y1 - t, Math.max(zv, zv - s * 0.02 * E));
+          var hv2 = frac(Math.sin(sem * 12.9898 + (nVent++) * 78.233) * 43758.5453), lot = hv2 < 0.42 ? luzC : hv2 < 0.5 ? luzF : vidrio;
+          lot.caja(v.a + t, v.y0 + t, Math.min(zv, zv - s * 0.02 * E), v.b - t, v.y1 - t, Math.max(zv, zv - s * 0.02 * E));
         }
         if (v.puerta) {
           if (v.y1 < yv1) muro.caja(v.a, v.y1, zA, v.b, yv1, zB);
@@ -307,14 +333,19 @@
     var metal = new Lote(m.metal), zc2 = zf + s * 0.42 * E;
     var can = new T.CylinderGeometry(0.08 * E, 0.08 * E, x1 - x0 + 0.4 * E, 8); can.rotateZ(Math.PI / 2); can.translate((x0 + x1) / 2, H + 0.3 * E, zc2); metal.geo(can);
     var baj = new T.CylinderGeometry(0.05 * E, 0.05 * E, H + 0.3 * E, 8); baj.translate(x1 - 0.25 * E, (H + 0.3 * E) / 2, zf + s * 0.1 * E); metal.geo(baj);
-    [muro, piedra, marco, vidrio, madera, techo, metal].forEach(function (l) { var mm = l.malla(); if (mm) g.add(mm); });
+    [muro, piedra, marco, vidrio, luzC, luzF, madera, techo, metal].forEach(function (l) { var mm = l.malla(); if (mm) g.add(mm); });
     return g;
   }
 
   // ---- árbol -----------------------------------------------------------------------------------------
   // Tronco y ramas como cilindros que se afinan (recursivo), hojas en racimos de "tarjetas" con transparencia.
   // El viento mueve las hojas y la punta de las ramas según el reloj (uniforme uViento, lo fija quien dibuja).
-  var viento = { value: 0 };
+  var viento = { value: 0 }, pelado = { value: 0 }, hojasMats = [];
+  /** Estación (Estaciones.calcular): color del follaje y cuántas hojas quedan (invierno = ramas casi peladas). */
+  function ponerEstacion(S) {
+    if (!S) return; pelado.value = Math.min(0.85, S.pelado);
+    hojasMats.forEach(function (m) { m.color.set(M.Iluminacion.mezclar(S.follaje, "#FFFFFF", 0.62)); });
+  }
   function arbol(op) {
     var T = raiz.THREE, m = materiales(), g = new T.Group(), semilla = op.semilla || 1;
     var azar = function (k) { var v = Math.sin(semilla * 91.7 + k * 37.3) * 43758.5453; return v - Math.floor(v); };
@@ -344,20 +375,23 @@
       for (var i = 0; i < 9; i++) {
         var q = new T.PlaneGeometry(lado, lado); q.rotateX(azar(ki++) * Math.PI); q.rotateY(azar(ki++) * Math.PI * 2); q.rotateZ((azar(ki++) - 0.5) * 1.2);
         q.translate(p.x + (azar(ki++) - 0.5) * 1.6 * E, p.y + (azar(ki++) - 0.3) * 1.2 * E, p.z + (azar(ki++) - 0.5) * 1.6 * E);
+        var ra = azar(ki++), arr = new Float32Array(q.attributes.position.count).fill(ra); q.setAttribute("aAzar", new T.BufferAttribute(arr, 1));
         hojas.push(q);
       }
     });
-    var mh = materialViento(M.Texturas.materialHojas(op.tono || "#4E7A2E"), alto);
+    var mh = materialViento(M.Texturas.materialHojas("#7A9A5A"), alto); mh.color.set(op.tono || "#C8DCB0"); hojasMats.push(mh);
     var malla = new T.Mesh(T.mergeGeometries(hojas), mh); malla.castShadow = true; malla.receiveShadow = true;
     g.add(malla);
     return g;
   }
   // El viento: desplaza los vértices según la altura (la base no se mueve) y el tiempo del reloj.
   function materialViento(mat, alto) {
+    mat.customProgramCacheKey = function () { return "hojas-viento"; };
     mat.onBeforeCompile = function (sh) {
-      sh.uniforms.uViento = viento; sh.uniforms.uAlto = { value: alto };
-      sh.vertexShader = "uniform float uViento; uniform float uAlto;\n" + sh.vertexShader.replace("#include <begin_vertex>",
-        "#include <begin_vertex>\n vec4 wp = modelMatrix * vec4(transformed, 1.0); float kk = clamp(wp.y / uAlto, 0.0, 1.0);\n" +
+      sh.uniforms.uViento = viento; sh.uniforms.uAlto = { value: alto }; sh.uniforms.uPelado = pelado;
+      sh.fragmentShader = "uniform float uPelado; varying float vAzar;\n" + sh.fragmentShader.replace("#include <alphatest_fragment>", "if (vAzar < uPelado) discard;\n#include <alphatest_fragment>");
+      sh.vertexShader = "uniform float uViento; uniform float uAlto; attribute float aAzar; varying float vAzar;\n" + sh.vertexShader.replace("#include <begin_vertex>",
+        "#include <begin_vertex>\n vAzar = aAzar; vec4 wp = modelMatrix * vec4(transformed, 1.0); float kk = clamp(wp.y / uAlto, 0.0, 1.0);\n" +
         " transformed.x += (sin(uViento * 1.3 + wp.x * 0.05 + wp.z * 0.03) * 0.35 + sin(uViento * 3.1 + wp.y * 0.2) * 0.12) * kk * kk;\n" +
         " transformed.z += cos(uViento * 1.1 + wp.z * 0.05) * 0.25 * kk * kk;");
     };
@@ -375,5 +409,5 @@
   }
 
   M.Realista = { E: E, prepararRenderer: prepararRenderer, crearLuz: crearLuz, Lote: Lote, materiales: materiales, calle: calle,
-    edificio: edificio, arbol: arbol, pasto: pasto, sombraContacto: sombraContacto, viento: viento };
+    edificio: edificio, arbol: arbol, pasto: pasto, sombraContacto: sombraContacto, viento: viento, ponerEstacion: ponerEstacion };
 })(typeof window !== "undefined" ? window : globalThis);
