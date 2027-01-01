@@ -31,6 +31,11 @@
     return "Sol: altura " + p.altura.toFixed(1) + "° · hacia el " + dirs[Math.round(p.azimut / 45) % 8] + " (" + p.azimut.toFixed(0) + "°) · día de " + Math.floor(dd) + " h " + Math.round((dd % 1) * 60) + " min\n" +
       (M.Iluminacion ? "Luz: " + M.Iluminacion.calcular(p).tramo + "\n" : "");
   }
+  function lunaTxt(f, cfg) {
+    var s = M.Sol.posicion(f, cfg.latitud, cfg.diasPorAnio), l = M.Luna.posicion(f, cfg.latitud, cfg.diasPorAnio, s), dirs = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
+    var c = Math.cos(l.anguloLuz), lado = c < -0.35 ? "izquierda" : c > 0.35 ? "derecha" : Math.sin(l.anguloLuz) > 0 ? "arriba" : "abajo";
+    return "      altura " + l.altura.toFixed(1) + "° · hacia el " + dirs[Math.round(l.azimut / 45) % 8] + " · iluminada por la " + lado + (l.altura < 0 ? " (bajo el horizonte)" : "") + "\n";
+  }
   class PanelPrueba {
     /**
      * reloj: el RelojMundo del juego.
@@ -100,6 +105,7 @@
         f.diaDelMes + " de " + f.nombreMes + " (día " + f.diaDelAnio + " del año) · " + f.estacion + "\n" +
         "Hora " + horaTxt(f.minutoDelDia) + "\n" +
         "Luna: " + f.nombreFase + " · edad " + f.edadLuna.toFixed(1) + " d · " + Math.round(f.fraccionIluminada * 100) + "% iluminada\n" +
+        (M.Luna ? lunaTxt(f, this.reloj.cfg) : "") +
         (M.Sol ? solTxt(f, this.reloj.cfg) : "") +
         "Estrellas: giro " + f.anguloSideral.toFixed(1) + "°\n" +
         "t = " + Math.round(f.t).toLocaleString("es") + " s de juego";

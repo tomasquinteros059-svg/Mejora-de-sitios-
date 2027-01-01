@@ -5502,7 +5502,7 @@ void main() {
    * posSol: { altura, azimut } de Mundo.Sol.posicion (grados)
    * Devuelve colores en "#RRGGBB" y números (sin depender de three.js).
    */
-  function calcular(posSol) {
+  function calcular(posSol, luna) {
     var alt = Math.max(-90, Math.min(90, posSol.altura)), i = 1;
     while (i < TABLA.length - 1 && alt > TABLA[i][0]) i++;
     var a = TABLA[i - 1], b = TABLA[i], f = (alt - a[0]) / (b[0] - a[0]), r = { altura: alt, azimut: posSol.azimut, tramo: tramo(alt) };
@@ -5515,6 +5515,14 @@ void main() {
     r.discoVisible = alt > -0.8;
     r.discoColor = mezclar(r.luz, "#FFFFFF", Math.min(0.85, Math.max(0.15, alt / 30)));
     r.discoTam = 1 + 0.35 * Math.max(0, 1 - Math.abs(alt) / 8);
+    // luz de luna (noche.js): aclara un poco el cielo y la escena, en azul, según su fase y altura
+    r.luzLuna = 0;
+    if (luna && luna.altura > 0) {
+      var kl = luna.fraccion * Math.min(1, luna.altura / 15) * r.oscuridad;
+      r.luzLuna = kl;
+      r.cenit = mezclar(r.cenit, "#1A2656", 0.55 * kl); r.horizonte = mezclar(r.horizonte, "#2A3566", 0.5 * kl); r.horizonteSol = mezclar(r.horizonteSol, "#2A3566", 0.5 * kl);
+      r.tinte2D = mezclar(r.tinte2D, "#8A9AD0", 0.45 * kl); r.noche *= 1 - 0.25 * kl;
+    }
     return r;
   }
 
@@ -5581,6 +5589,127 @@ void main() {
   }
 
   M.Sombras = { calcular: calcular };
+})(typeof window !== "undefined" ? window : globalThis);
+
+/* ── mundo/noche.js ── */
+/* =========================================================
+ *  Salida · Mundo — Luna y Estrellas
+ *
+ *  Funciones puras, como sol.js: todo sale de la "foto" del reloj.
+ *
+ *  LUNA
+ *   - Edad: días desde la última luna nueva (reloj.js), ciclo de 29,53 días.
+ *   - Fracción iluminada = (1 − cos(360° · edad / 29,53)) / 2.
+ *   - Posición: va atrasada respecto del sol 360° · edad / 29,53 (en ángulo
+ *     horario). Por eso sale ~49 min más tarde cada día, la llena sale al
+ *     ponerse el sol, la nueva anda junto al sol (no se ve) y el cuarto
+ *     creciente sale cerca del mediodía y se ve de día.
+ *     Su declinación es la del sol "corrida" esa misma distancia por la
+ *     eclíptica (el camino del sol por el cielo); se ignoran los 5° de
+ *     inclinación de la órbita lunar.
+ *   - Lado iluminado: SIEMPRE apunta hacia el sol. `anguloLuz` dice, en la
+ *     pantalla de quien la mira (0 = derecha, 90° = arriba), hacia dónde
+ *     queda el sol. Resultado en el hemisferio sur: la creciente se ilumina
+ *     por la IZQUIERDA.
+ *
+ *  ESTRELLAS
+ *   - Campo fijo generado con semilla: siempre las mismas estrellas.
+ *   - Cada estrella tiene ascensión recta (RA, su "longitud" en el cielo) y
+ *     declinación (su "latitud"). Su ángulo horario es  H = giro sideral − RA.
+ *     El giro sideral (reloj.js) da 360° por cada día sidéreo (23 h 56 min 4 s),
+ *     así que cada noche salen ~4 min antes.
+ *   - En el hemisferio sur giran en sentido horario alrededor del polo sur
+ *     celeste, que está al sur a una altura igual a la latitud (33°).
+ *   - Se ven según la oscuridad del cielo (luz.js), primero las brillantes,
+ *     y la luna llena las atenúa.
+ * ========================================================= */
+(function (raiz) {
+  var M = raiz.Mundo = raiz.Mundo || {};
+  var RAD = Math.PI / 180;
+
+  // altura y azimut desde declinación (grados), ángulo horario (grados) y latitud (grados)
+  function altAz(dec, H, lat) {
+    var d = dec * RAD, h = H * RAD, L = lat * RAD;
+    var sa = Math.sin(L) * Math.sin(d) + Math.cos(L) * Math.cos(d) * Math.cos(h), alt = Math.asin(Math.max(-1, Math.min(1, sa)));
+    var az = Math.atan2(-Math.sin(h) * Math.cos(d), Math.cos(L) * Math.sin(d) - Math.sin(L) * Math.cos(d) * Math.cos(h));
+    az = (az / RAD + 360) % 360;
+    return { altura: alt / RAD, azimut: az, hacia: { este: Math.cos(alt) * Math.sin(az * RAD), sur: -Math.cos(alt) * Math.cos(az * RAD), arriba: Math.sin(alt) } };
+  }
+  // vector unitario en (este, norte, arriba)
+  function vec(alt, az) { var a = alt * RAD, z = az * RAD; return [Math.cos(a) * Math.sin(z), Math.cos(a) * Math.cos(z), Math.sin(a)]; }
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+  /** posSol: la de Mundo.Sol.posicion para la misma foto. */
+  function posicionLuna(foto, latitud, diasPorAnio, posSol) {
+    var cfg = M.CONFIG || {}, mes = cfg.mesLunarDias || 29.53, anio = diasPorAnio || 365;
+    var elong = 360 * foto.edadLuna / mes;                                            // grados que va detrás del sol
+    var dec = M.Sol.declinacion(foto.diaDelAnioExacto + 1 + elong / 360 * anio, anio);
+    var p = altAz(dec, 15 * (foto.hora - 12) - elong, latitud);
+    p.fraccion = foto.fraccionIluminada; p.edad = foto.edadLuna; p.creciente = foto.edadLuna < mes / 2; p.declinacion = dec;
+    p.anguloLuz = posSol ? anguloLuz(p, posSol) : 0;
+    return p;
+  }
+
+  // Hacia dónde queda el sol visto desde la luna, en la pantalla de quien la mira (radianes, 0 = derecha, +π/2 = arriba)
+  function anguloLuz(luna, sol) {
+    var m = vec(luna.altura, luna.azimut), s = vec(sol.altura, sol.azimut), k = dot(s, m);
+    var t = [s[0] - k * m[0], s[1] - k * m[1], s[2] - k * m[2]];                       // dirección hacia el sol, tangente al cielo
+    var a = luna.altura * RAD, z = luna.azimut * RAD;
+    var derecha = [Math.cos(z), -Math.sin(z), 0], arriba = [-Math.sin(a) * Math.sin(z), -Math.sin(a) * Math.cos(z), Math.cos(a)];
+    return Math.atan2(dot(t, arriba), dot(t, derecha));
+  }
+
+  // Dibuja la luna (Canvas 2D) centrada en (x, y), radio r. La fase es continua: la línea entre luz y sombra
+  // (terminador) es media elipse de ancho r·|1 − 2·fracción|.  ang: hacia dónde queda el sol en pantalla
+  // (radianes, y hacia arriba). op: { luz: color, sombra: color o null, alfa }
+  function dibujarLuna(c, x, y, r, fraccion, ang, op) {
+    op = op || {};
+    c.save(); c.translate(x, y); c.rotate(-ang); c.globalAlpha *= op.alfa == null ? 1 : op.alfa;
+    if (op.sombra) { c.fillStyle = op.sombra; c.beginPath(); c.arc(0, 0, r, 0, 2 * Math.PI); c.fill(); }
+    if (fraccion > 0.005) {
+      var rx = r * Math.abs(1 - 2 * fraccion);
+      c.fillStyle = op.luz || "#F4F1E0"; c.beginPath();
+      c.arc(0, 0, r, -Math.PI / 2, Math.PI / 2, false);                                  // la mitad que mira al sol (+x)
+      c.ellipse(0, 0, Math.max(rx, 0.01), r, 0, Math.PI / 2, -Math.PI / 2, fraccion < 0.5); // creciente: vuelve por el lado del sol
+      c.closePath(); c.fill();
+      if (op.manchas) {   // mares lunares: solo sobre la parte iluminada
+        c.globalCompositeOperation = "source-atop"; c.rotate(ang); c.fillStyle = op.manchas;
+        [[-0.25, -0.2, 0.28], [0.2, 0.15, 0.22], [0.05, -0.38, 0.16], [-0.1, 0.35, 0.14]].forEach(function (q) { c.beginPath(); c.arc(q[0] * r, q[1] * r, q[2] * r, 0, 7); c.fill(); });
+      }
+    }
+    c.restore();
+  }
+
+  // ── Estrellas: campo fijo con semilla ──
+  function azar(s) { return function () { s |= 0; s = s + 0x6D2B79F5 | 0; var t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  var CAMPO = null;
+  function campo(n, semilla) {
+    if (CAMPO && CAMPO.n === n && CAMPO.semilla === semilla) return CAMPO.lista;
+    var r = azar(semilla), lista = [];
+    for (var i = 0; i < n; i++) {
+      var dec = Math.asin(2 * r() - 1) / RAD, ra = r() * 360;                         // repartidas parejo sobre la esfera
+      var b = Math.pow(r(), 5);                                                         // pocas brillantes, muchas tenues
+      lista.push({ ra: ra, dec: dec, brillo: b, fase: r() * 6.283, tono: r() });
+    }
+    CAMPO = { n: n, semilla: semilla, lista: lista };
+    return lista;
+  }
+  // Posición de cada estrella ahora: devuelve [{ altura, azimut, brillo, fase, tono, este, sur, arriba }]
+  function estrellas(foto, latitud, n, semilla) {
+    var L = campo(n || 700, semilla || 33);
+    return L.map(function (s) {
+      var p = altAz(s.dec, foto.anguloSideral - s.ra, latitud);
+      return { altura: p.altura, azimut: p.azimut, brillo: s.brillo, fase: s.fase, tono: s.tono, este: p.hacia.este, sur: p.hacia.sur, arriba: p.hacia.arriba };
+    });
+  }
+  // Oscuridad "efectiva" para las estrellas: la luna llena alta aclara el cielo y esconde las tenues
+  function oscuridadConLuna(oscuridad, luna) {
+    if (!luna || luna.altura <= 0) return oscuridad;
+    return oscuridad * (1 - 0.45 * luna.fraccion * Math.min(1, luna.altura / 20));
+  }
+
+  M.Luna = { posicion: posicionLuna, anguloLuz: anguloLuz, dibujar: dibujarLuna };
+  M.Estrellas = { posiciones: estrellas, campo: campo, altAz: altAz, oscuridadConLuna: oscuridadConLuna };
 })(typeof window !== "undefined" ? window : globalThis);
 
 /* ── mundo/kit3d.js ── */
@@ -5731,6 +5860,53 @@ void main() {
       s.scale.set(420, 420, 1); s.renderOrder = 0; escena.add(s); return s;
     })();
 
+    // ── Luna (noche.js): un cartel que siempre mira a la cámara, con la fase dibujada en un lienzo.
+    //    El lienzo tiene el sol a la derecha (+x); el cartel se gira para que el lado iluminado apunte al sol.
+    var luna = (function () {
+      var cv = document.createElement("canvas"); cv.width = cv.height = 128;
+      var tex = new THREE.CanvasTexture(cv), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false, fog: false, transparent: true }));
+      s.scale.set(170, 170, 1); s.renderOrder = 0; s.visible = false; escena.add(s);
+      var ultima = -1;
+      s.userData.pintar = function (fraccion) {
+        if (Math.abs(fraccion - ultima) < 0.004) return; ultima = fraccion;
+        var c = cv.getContext("2d"); c.clearRect(0, 0, 128, 128);
+        M.Luna.dibujar(c, 64, 64, 54, fraccion, 0, { luz: "#F2EFE2", manchas: "rgba(150,150,170,0.35)" });
+        tex.needsUpdate = true;
+      };
+      return s;
+    })();
+
+    // ── Estrellas (noche.js): 700 puntos fijos; su posición se recalcula cuando avanza el reloj.
+    //    Se ven según la oscuridad (primero las brillantes) y titilan un poco.
+    var estrellasCielo = (function () {
+      var N = 700, pos = new Float32Array(N * 3), br = new Float32Array(N), fa = new Float32Array(N), to = new Float32Array(N), g = new THREE.BufferGeometry();
+      M.Estrellas.campo(N, 33).forEach(function (e, i) { br[i] = e.brillo; fa[i] = e.fase; to[i] = e.tono; });
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("aBrillo", new THREE.BufferAttribute(br, 1));
+      g.setAttribute("aFase", new THREE.BufferAttribute(fa, 1)); g.setAttribute("aTono", new THREE.BufferAttribute(to, 1));
+      var m = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, fog: false, uniforms: { uOsc: { value: 0 }, uT: { value: 0 } },
+        vertexShader: [
+          "attribute float aBrillo; attribute float aFase; attribute float aTono; uniform float uOsc; uniform float uT; varying float vA; varying float vTono;",
+          "void main(){",
+          "  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);",
+          "  float vis = clamp((uOsc - (1.0 - aBrillo) * 0.85) / 0.15, 0.0, 1.0);",               // igual que Iluminacion.visibilidadEstrella
+          "  float tw = 0.78 + 0.22 * sin(uT * (1.7 + aFase * 0.6) + aFase * 7.0);",
+          "  vA = vis * tw * step(0.0, position.y); vTono = aTono;",
+          "  gl_PointSize = 1.3 + 2.8 * aBrillo;",
+          "}"].join("\n"),
+        fragmentShader: [
+          "varying float vA; varying float vTono;",
+          "void main(){ float r = length(gl_PointCoord - 0.5); if (r > 0.5 || vA < 0.01) discard;",
+          "  vec3 c = mix(vec3(0.78, 0.86, 1.0), vec3(1.0, 0.93, 0.78), vTono);",
+          "  gl_FragColor = vec4(c, vA * (1.0 - r * 1.4));",
+          "  #include <colorspace_fragment>",
+          "}"].join("\n")
+      });
+      var p = new THREE.Points(g, m); p.frustumCulled = false; p.renderOrder = -0.5; p.visible = false; escena.add(p);
+      p.userData.poner = function (lista) { lista.forEach(function (e, i) { pos[i * 3] = e.este * 2200; pos[i * 3 + 1] = e.arriba * 2200; pos[i * 3 + 2] = e.sur * 2200; }); g.attributes.position.needsUpdate = true; };
+      return p;
+    })();
+
     var niebla = op.niebla || [380, 1900];
     escena.fog = new THREE.Fog(0xCFE3F2, niebla[0], niebla[1]);    // perspectiva atmosférica: lo lejano se aclara hacia el horizonte
     var cielo = new THREE.HemisphereLight(0xCFE3F2, 0x6A5E52, 1.0); escena.add(cielo);
@@ -5739,7 +5915,7 @@ void main() {
     sol.castShadow = true; sol.shadow.mapSize.set(1024, 1024); sol.shadow.bias = -0.0008; sol.shadow.normalBias = 0.6;
     var sc = sol.shadow.camera; sc.left = -170; sc.right = 170; sc.top = 170; sc.bottom = -170; sc.near = 10; sc.far = 1400;
     escena.add(sol, sol.target);
-    var haciaSol = new THREE.Vector3(0, 1, 0), haciaLuz = new THREE.Vector3(0, 1, 0), sombraActual = null, nocheK = 0;
+    var haciaSol = new THREE.Vector3(0, 1, 0), haciaLuna = new THREE.Vector3(0, -1, 0), lunaActual = null, haciaLuz = new THREE.Vector3(0, 1, 0), sombraActual = null, nocheK = 0;
     var cieloReal = { cenit: new THREE.Color("#4A8FD8"), horizonte: new THREE.Color("#CFE3F2"), horizonteSol: new THREE.Color("#E4EEF2") };
     var tmpA = new THREE.Color(), tmpB = new THREE.Color(), tmpC = new THREE.Color(), adelante = new THREE.Vector3(), luzActual = null, azulNoche = new THREE.Color("#4A5A9A");
 
@@ -5841,7 +6017,8 @@ void main() {
       cieloPropio: null,      // función (cam) → { cenit, horizonte } para las etapas de fantasía
       // Luz y cielo desde la posición del sol (se llama solo cuando el reloj avanzó lo suficiente)
       ponerLuz: function (posSol, foto) {
-        var I = luzActual = M.Iluminacion.calcular(posSol), alt = posSol.altura;
+        var CF = M.CONFIG, L = lunaActual = foto && M.Luna ? M.Luna.posicion(foto, CF.latitud, CF.diasPorAnio, posSol) : null;
+        var I = luzActual = M.Iluminacion.calcular(posSol, L), alt = posSol.altura;
         cieloReal.cenit.set(I.cenit); cieloReal.horizonte.set(I.horizonte); cieloReal.horizonteSol.set(I.horizonteSol);
         var u = matCielo.uniforms;
         u.cenit.value.copy(cieloReal.cenit); u.horizonte.value.copy(cieloReal.horizonte); u.horizonteSol.value.copy(cieloReal.horizonteSol);
@@ -5853,10 +6030,19 @@ void main() {
         haciaSol.set(posSol.hacia.este, posSol.hacia.arriba, posSol.hacia.sur).normalize(); u.dirSol.value.copy(haciaSol);
         // sombras (sombras.js): la luz se ubica a la altura "efectiva" para que el largo no pase de sombraLargoMax,
         // y la sombra se aclara y se ablanda con el sol bajo; en el crepúsculo desaparece
-        var Sm = sombraActual = M.Sombras.calcular(posSol), e = Sm.elevacion * Math.PI / 180, az = Sm.azimut * Math.PI / 180;
+        var Sm = sombraActual = M.Sombras.calcular(posSol, { luna: L }), e = Sm.elevacion * Math.PI / 180, az = Sm.azimut * Math.PI / 180;
         haciaLuz.set(Math.cos(e) * Math.sin(az), Math.sin(e), -Math.cos(e) * Math.cos(az));
         sol.shadow.intensity = Math.min(1, Sm.opacidad * 1.15);
         sol.shadow.radius = 1 + Sm.difusa * 5;
+        if (Sm.fuente === "luna") { sol.color.set("#A9B9EE"); sol.intensity = 0.6 * L.fraccion * Math.min(1, L.altura / 15); }   // de noche la luz directa es la luna
+        // la luna: de día, pálida; de noche, clara
+        if (L) {
+          haciaLuna.set(L.hacia.este, L.hacia.arriba, L.hacia.sur);
+          luna.visible = L.altura > -1 && L.fraccion > 0.03; luna.userData.pintar(L.fraccion);   // la luna nueva no se ve
+          luna.material.rotation = L.anguloLuz; luna.material.opacity = 0.45 + 0.55 * Math.max(I.oscuridad, 1 - Math.min(1, I.intensidad / 1.5));
+          estrellasCielo.userData.poner(M.Estrellas.posiciones(foto, CF.latitud, 700, 33));
+          var osc = M.Estrellas.oscuridadConLuna(I.oscuridad, L); estrellasCielo.material.uniforms.uOsc.value = osc; estrellasCielo.visible = osc > 0.05;
+        }
         nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
         mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
         discoSol.visible = I.discoVisible; discoSol.material.color.set(I.discoColor); discoSol.scale.setScalar(420 * I.discoTam);
@@ -5886,6 +6072,8 @@ void main() {
         camara.position.set(cam.pos[0], cam.pos[1], cam.pos[2]); camara.lookAt(cam.mira[0], cam.mira[1], cam.mira[2]);
         camara.updateMatrixWorld();
         cupula.position.copy(camara.position);
+        luna.position.copy(camara.position).addScaledVector(haciaLuna, 2300);
+        estrellasCielo.position.copy(camara.position); estrellasCielo.material.uniforms.uT.value = performance.now() / 1000;
         discoSol.position.copy(camara.position).addScaledVector(haciaSol, 2400);
         // hacia dónde mira la cámara respecto del sol: la niebla toma el color del horizonte de ESE lado
         adelante.set(cam.mira[0] - cam.pos[0], 0, cam.mira[2] - cam.pos[2]);
@@ -5902,7 +6090,7 @@ void main() {
         // la sombra sigue a lo que se mira: cubre ~340 unidades alrededor
         var fx = cam.mira[0], fz = cam.mira[2];
         sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaLuz.x * 700, haciaLuz.y * 700, fz + haciaLuz.z * 700);
-        sol.castShadow = !!sombraActual && sombraActual.fuente === "sol" && sombraActual.opacidad > 0.01;
+        sol.castShadow = !!sombraActual && sombraActual.fuente !== null && sombraActual.opacidad > 0.01;
         renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h); renderer.setScissorTest(true);
         // primer plano: quien se cruce entre la cámara y el personaje se oculta solo en esta toma
         var ocultos = [], yo = figuras[cam.sigue || "yo"];
@@ -5922,6 +6110,7 @@ void main() {
       noche: function () { return nocheK; },
       luz: function () { return luzActual; },
       sombra: function () { return sombraActual; },
+      luna: function () { return lunaActual; },
       sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
     };
     return K;
@@ -6443,6 +6632,11 @@ void main() {
     return "Sol: altura " + p.altura.toFixed(1) + "° · hacia el " + dirs[Math.round(p.azimut / 45) % 8] + " (" + p.azimut.toFixed(0) + "°) · día de " + Math.floor(dd) + " h " + Math.round((dd % 1) * 60) + " min\n" +
       (M.Iluminacion ? "Luz: " + M.Iluminacion.calcular(p).tramo + "\n" : "");
   }
+  function lunaTxt(f, cfg) {
+    var s = M.Sol.posicion(f, cfg.latitud, cfg.diasPorAnio), l = M.Luna.posicion(f, cfg.latitud, cfg.diasPorAnio, s), dirs = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
+    var c = Math.cos(l.anguloLuz), lado = c < -0.35 ? "izquierda" : c > 0.35 ? "derecha" : Math.sin(l.anguloLuz) > 0 ? "arriba" : "abajo";
+    return "      altura " + l.altura.toFixed(1) + "° · hacia el " + dirs[Math.round(l.azimut / 45) % 8] + " · iluminada por la " + lado + (l.altura < 0 ? " (bajo el horizonte)" : "") + "\n";
+  }
   class PanelPrueba {
     /**
      * reloj: el RelojMundo del juego.
@@ -6512,6 +6706,7 @@ void main() {
         f.diaDelMes + " de " + f.nombreMes + " (día " + f.diaDelAnio + " del año) · " + f.estacion + "\n" +
         "Hora " + horaTxt(f.minutoDelDia) + "\n" +
         "Luna: " + f.nombreFase + " · edad " + f.edadLuna.toFixed(1) + " d · " + Math.round(f.fraccionIluminada * 100) + "% iluminada\n" +
+        (M.Luna ? lunaTxt(f, this.reloj.cfg) : "") +
         (M.Sol ? solTxt(f, this.reloj.cfg) : "") +
         "Estrellas: giro " + f.anguloSideral.toFixed(1) + "°\n" +
         "t = " + Math.round(f.t).toLocaleString("es") + " s de juego";
@@ -7375,7 +7570,10 @@ void main() {
   var LUZ2 = { t: -1e12, I: null, ps: null };
   function luzMundo() {
     if (!LUZ2.I || Math.abs(RELOJ.t - LUZ2.t) >= Mundo.CONFIG.recalcularCadaMinutos * 60) {
-      var f = RELOJ.foto(); LUZ2.t = RELOJ.t; LUZ2.ps = Mundo.Sol.posicion(f, Mundo.CONFIG.latitud, Mundo.CONFIG.diasPorAnio); LUZ2.I = Mundo.Iluminacion.calcular(LUZ2.ps);
+      var f = RELOJ.foto(), CF = Mundo.CONFIG; LUZ2.t = RELOJ.t; LUZ2.ps = Mundo.Sol.posicion(f, CF.latitud, CF.diasPorAnio);
+      LUZ2.L = Mundo.Luna.posicion(f, CF.latitud, CF.diasPorAnio, LUZ2.ps); LUZ2.I = Mundo.Iluminacion.calcular(LUZ2.ps, LUZ2.L);
+      LUZ2.osc = Mundo.Estrellas.oscuridadConLuna(LUZ2.I.oscuridad, LUZ2.L);
+      LUZ2.E = LUZ2.osc > 0.05 ? Mundo.Estrellas.posiciones(f, CF.latitud, 700, 33) : null;   // las estrellas solo se calculan si se ven
     }
     return LUZ2.I;
   }
@@ -7398,6 +7596,27 @@ void main() {
       g.addColorStop(0, "rgba(" + hc + "," + Math.min(0.7, I.haloFuerza * 1.2) + ")"); g.addColorStop(1, "rgba(" + hc + ",0)"); c.fillStyle = g; c.fillRect(x - hr, y - hr, hr * 2, hr * 2); }
     if (I.discoVisible) { c.fillStyle = I.discoColor; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }
   }
+  // Cielo 2D completo de una viñeta: estrellas, luna y sol, en la misma proyección (110° de ancho, 45° de alto).
+  function astros2D(c, w, hz, mira) { estrellas2D(c, w, hz, mira); luna2D(c, w, hz, mira); solEnCielo(c, w, hz, mira); }
+  function aPantalla(alt, az, w, hz, mira) { var rel = ((az - mira) % 360 + 540) % 360 - 180; return Math.abs(rel) > 62 ? null : [w / 2 + rel / 55 * (w / 2), hz - alt / 45 * hz]; }
+  function estrellas2D(c, w, hz, mira) {
+    var E = LUZ2.E; luzMundo(); if (!E || LUZ2.osc < 0.05) return;
+    var V = Mundo.Iluminacion.visibilidadEstrella, t = G.rt;
+    for (var i = 0; i < E.length; i++) {
+      var e = E[i]; if (e.altura < 0.5) continue; var v = V(LUZ2.osc, e.brillo); if (v < 0.02) continue;
+      var p = aPantalla(e.altura, e.azimut, w, hz, mira); if (!p || p[1] < 0) continue;
+      var tw = 0.78 + 0.22 * Math.sin(t * (1.7 + e.fase * 0.6) + e.fase * 7), sz = 1 + 1.8 * e.brillo;   // titilar leve
+      c.fillStyle = e.tono > 0.5 ? "rgba(255,238,200," + (v * tw).toFixed(3) + ")" : "rgba(205,220,255," + (v * tw).toFixed(3) + ")";
+      c.fillRect(p[0] - sz / 2, p[1] - sz / 2, sz, sz);
+    }
+  }
+  function luna2D(c, w, hz, mira) {
+    var L = LUZ2.L, I = luzMundo(); if (!L || L.altura < -1 || L.fraccion < 0.03) return;   // la luna nueva no se ve
+    var p = aPantalla(L.altura, L.azimut, w, hz, mira); if (!p) return;
+    var r = Math.max(9, hz * 0.045), dia = 1 - Math.max(I.oscuridad, 1 - Math.min(1, I.intensidad / 1.5));   // de día, pálida
+    if (I.oscuridad > 0.2) { var g = c.createRadialGradient(p[0], p[1], r, p[0], p[1], r * 4); g.addColorStop(0, "rgba(190,205,255," + (0.18 * L.fraccion * I.oscuridad).toFixed(3) + ")"); g.addColorStop(1, "rgba(190,205,255,0)"); c.fillStyle = g; c.fillRect(p[0] - r * 4, p[1] - r * 4, r * 8, r * 8); }
+    Mundo.Luna.dibujar(c, p[0], p[1], r, L.fraccion, L.anguloLuz, { luz: dia > 0.5 ? "#EEF2F8" : "#F4F1E0", sombra: I.oscuridad > 0.3 ? "rgba(40,48,80,0.35)" : null, manchas: "rgba(140,140,165,0.3)", alfa: 1 - 0.5 * dia });
+  }
   function hexRgb(hx) { var n = parseInt(hx.slice(1), 16); return ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255); }
   var MIRA_DIR = { N: 0, E: 90, S: 180, O: 270 };
 
@@ -7405,7 +7624,7 @@ void main() {
   //  VISTA2D: la viñeta que se está dibujando. mira = hacia dónde mira (grados); suelo = hay piso donde caer la sombra.
   //  Cada escena la fija al empezar y la borra al terminar; sin ella, todo se dibuja como antes.
   var VISTA2D = null;
-  function sombraMundo() { luzMundo(); if (LUZ2.St !== LUZ2.t) { LUZ2.S = Mundo.Sombras.calcular(LUZ2.ps); LUZ2.St = LUZ2.t; } return LUZ2.S; }
+  function sombraMundo() { luzMundo(); if (LUZ2.St !== LUZ2.t) { LUZ2.S = Mundo.Sombras.calcular(LUZ2.ps, { luna: LUZ2.L }); LUZ2.St = LUZ2.t; } return LUZ2.S; }
   // la sombra toma el color del cielo (azulada de día), no negro
   function colorSombra(a) { return "rgba(" + hexRgb(Mundo.Iluminacion.mezclar(luzMundo().cenit, "#0A0C18", 0.6)) + "," + a.toFixed(3) + ")"; }
   // Vista de costado: cuánto se corre la punta de la sombra en pantalla por cada píxel de altura del objeto.
@@ -7727,7 +7946,7 @@ void main() {
     var lado = Math.pow(Math.cos((LUZ2.ps.azimut - mira) * Math.PI / 180) * 0.5 + 0.5, 2.2), hor = X(I.horizonte, I.horizonteSol, lado);
     g.addColorStop(0, I.cenit); g.addColorStop(0.55, X(I.cenit, hor, 0.55)); g.addColorStop(1, hor);
     c.fillStyle = g; c.fillRect(0, 0, w, h2);
-    solEnCielo(c, w, h2, mira);
+    astros2D(c, w, h2, mira);
   }
 
   // horizonte de la ciudad en dos capas con bruma (torres de reloj, cúpulas, agujas y chimeneas)
@@ -8729,7 +8948,7 @@ void main() {
       var R = REG[ri], a = Math.max(0, sx(ri * RW)), b = Math.min(w, sx((ri + 1) * RW));
       var g = c.createLinearGradient(0, 0, 0, gt); g.addColorStop(0, R.sky[0]); g.addColorStop(1, R.sky[1]); c.fillStyle = g; c.fillRect(a, 0, b - a, gt);
     }
-    solEnCielo(c, w, gt, 0);   // la tira se mira desde el sur, hacia el norte
+    astros2D(c, w, gt, 0);   // la tira se mira desde el sur, hacia el norte
     VISTA2D = { mira: 0, suelo: true };
     for (ri = r0; ri <= r1; ri++) {
       R = REG[ri]; a = Math.max(0, sx(ri * RW)); b = Math.min(w, sx((ri + 1) * RW));

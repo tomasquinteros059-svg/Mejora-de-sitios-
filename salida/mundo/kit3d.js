@@ -145,6 +145,53 @@
       s.scale.set(420, 420, 1); s.renderOrder = 0; escena.add(s); return s;
     })();
 
+    // ── Luna (noche.js): un cartel que siempre mira a la cámara, con la fase dibujada en un lienzo.
+    //    El lienzo tiene el sol a la derecha (+x); el cartel se gira para que el lado iluminado apunte al sol.
+    var luna = (function () {
+      var cv = document.createElement("canvas"); cv.width = cv.height = 128;
+      var tex = new THREE.CanvasTexture(cv), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false, fog: false, transparent: true }));
+      s.scale.set(170, 170, 1); s.renderOrder = 0; s.visible = false; escena.add(s);
+      var ultima = -1;
+      s.userData.pintar = function (fraccion) {
+        if (Math.abs(fraccion - ultima) < 0.004) return; ultima = fraccion;
+        var c = cv.getContext("2d"); c.clearRect(0, 0, 128, 128);
+        M.Luna.dibujar(c, 64, 64, 54, fraccion, 0, { luz: "#F2EFE2", manchas: "rgba(150,150,170,0.35)" });
+        tex.needsUpdate = true;
+      };
+      return s;
+    })();
+
+    // ── Estrellas (noche.js): 700 puntos fijos; su posición se recalcula cuando avanza el reloj.
+    //    Se ven según la oscuridad (primero las brillantes) y titilan un poco.
+    var estrellasCielo = (function () {
+      var N = 700, pos = new Float32Array(N * 3), br = new Float32Array(N), fa = new Float32Array(N), to = new Float32Array(N), g = new THREE.BufferGeometry();
+      M.Estrellas.campo(N, 33).forEach(function (e, i) { br[i] = e.brillo; fa[i] = e.fase; to[i] = e.tono; });
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("aBrillo", new THREE.BufferAttribute(br, 1));
+      g.setAttribute("aFase", new THREE.BufferAttribute(fa, 1)); g.setAttribute("aTono", new THREE.BufferAttribute(to, 1));
+      var m = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, fog: false, uniforms: { uOsc: { value: 0 }, uT: { value: 0 } },
+        vertexShader: [
+          "attribute float aBrillo; attribute float aFase; attribute float aTono; uniform float uOsc; uniform float uT; varying float vA; varying float vTono;",
+          "void main(){",
+          "  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);",
+          "  float vis = clamp((uOsc - (1.0 - aBrillo) * 0.85) / 0.15, 0.0, 1.0);",               // igual que Iluminacion.visibilidadEstrella
+          "  float tw = 0.78 + 0.22 * sin(uT * (1.7 + aFase * 0.6) + aFase * 7.0);",
+          "  vA = vis * tw * step(0.0, position.y); vTono = aTono;",
+          "  gl_PointSize = 1.3 + 2.8 * aBrillo;",
+          "}"].join("\n"),
+        fragmentShader: [
+          "varying float vA; varying float vTono;",
+          "void main(){ float r = length(gl_PointCoord - 0.5); if (r > 0.5 || vA < 0.01) discard;",
+          "  vec3 c = mix(vec3(0.78, 0.86, 1.0), vec3(1.0, 0.93, 0.78), vTono);",
+          "  gl_FragColor = vec4(c, vA * (1.0 - r * 1.4));",
+          "  #include <colorspace_fragment>",
+          "}"].join("\n")
+      });
+      var p = new THREE.Points(g, m); p.frustumCulled = false; p.renderOrder = -0.5; p.visible = false; escena.add(p);
+      p.userData.poner = function (lista) { lista.forEach(function (e, i) { pos[i * 3] = e.este * 2200; pos[i * 3 + 1] = e.arriba * 2200; pos[i * 3 + 2] = e.sur * 2200; }); g.attributes.position.needsUpdate = true; };
+      return p;
+    })();
+
     var niebla = op.niebla || [380, 1900];
     escena.fog = new THREE.Fog(0xCFE3F2, niebla[0], niebla[1]);    // perspectiva atmosférica: lo lejano se aclara hacia el horizonte
     var cielo = new THREE.HemisphereLight(0xCFE3F2, 0x6A5E52, 1.0); escena.add(cielo);
@@ -153,7 +200,7 @@
     sol.castShadow = true; sol.shadow.mapSize.set(1024, 1024); sol.shadow.bias = -0.0008; sol.shadow.normalBias = 0.6;
     var sc = sol.shadow.camera; sc.left = -170; sc.right = 170; sc.top = 170; sc.bottom = -170; sc.near = 10; sc.far = 1400;
     escena.add(sol, sol.target);
-    var haciaSol = new THREE.Vector3(0, 1, 0), haciaLuz = new THREE.Vector3(0, 1, 0), sombraActual = null, nocheK = 0;
+    var haciaSol = new THREE.Vector3(0, 1, 0), haciaLuna = new THREE.Vector3(0, -1, 0), lunaActual = null, haciaLuz = new THREE.Vector3(0, 1, 0), sombraActual = null, nocheK = 0;
     var cieloReal = { cenit: new THREE.Color("#4A8FD8"), horizonte: new THREE.Color("#CFE3F2"), horizonteSol: new THREE.Color("#E4EEF2") };
     var tmpA = new THREE.Color(), tmpB = new THREE.Color(), tmpC = new THREE.Color(), adelante = new THREE.Vector3(), luzActual = null, azulNoche = new THREE.Color("#4A5A9A");
 
@@ -255,7 +302,8 @@
       cieloPropio: null,      // función (cam) → { cenit, horizonte } para las etapas de fantasía
       // Luz y cielo desde la posición del sol (se llama solo cuando el reloj avanzó lo suficiente)
       ponerLuz: function (posSol, foto) {
-        var I = luzActual = M.Iluminacion.calcular(posSol), alt = posSol.altura;
+        var CF = M.CONFIG, L = lunaActual = foto && M.Luna ? M.Luna.posicion(foto, CF.latitud, CF.diasPorAnio, posSol) : null;
+        var I = luzActual = M.Iluminacion.calcular(posSol, L), alt = posSol.altura;
         cieloReal.cenit.set(I.cenit); cieloReal.horizonte.set(I.horizonte); cieloReal.horizonteSol.set(I.horizonteSol);
         var u = matCielo.uniforms;
         u.cenit.value.copy(cieloReal.cenit); u.horizonte.value.copy(cieloReal.horizonte); u.horizonteSol.value.copy(cieloReal.horizonteSol);
@@ -267,10 +315,19 @@
         haciaSol.set(posSol.hacia.este, posSol.hacia.arriba, posSol.hacia.sur).normalize(); u.dirSol.value.copy(haciaSol);
         // sombras (sombras.js): la luz se ubica a la altura "efectiva" para que el largo no pase de sombraLargoMax,
         // y la sombra se aclara y se ablanda con el sol bajo; en el crepúsculo desaparece
-        var Sm = sombraActual = M.Sombras.calcular(posSol), e = Sm.elevacion * Math.PI / 180, az = Sm.azimut * Math.PI / 180;
+        var Sm = sombraActual = M.Sombras.calcular(posSol, { luna: L }), e = Sm.elevacion * Math.PI / 180, az = Sm.azimut * Math.PI / 180;
         haciaLuz.set(Math.cos(e) * Math.sin(az), Math.sin(e), -Math.cos(e) * Math.cos(az));
         sol.shadow.intensity = Math.min(1, Sm.opacidad * 1.15);
         sol.shadow.radius = 1 + Sm.difusa * 5;
+        if (Sm.fuente === "luna") { sol.color.set("#A9B9EE"); sol.intensity = 0.6 * L.fraccion * Math.min(1, L.altura / 15); }   // de noche la luz directa es la luna
+        // la luna: de día, pálida; de noche, clara
+        if (L) {
+          haciaLuna.set(L.hacia.este, L.hacia.arriba, L.hacia.sur);
+          luna.visible = L.altura > -1 && L.fraccion > 0.03; luna.userData.pintar(L.fraccion);   // la luna nueva no se ve
+          luna.material.rotation = L.anguloLuz; luna.material.opacity = 0.45 + 0.55 * Math.max(I.oscuridad, 1 - Math.min(1, I.intensidad / 1.5));
+          estrellasCielo.userData.poner(M.Estrellas.posiciones(foto, CF.latitud, 700, 33));
+          var osc = M.Estrellas.oscuridadConLuna(I.oscuridad, L); estrellasCielo.material.uniforms.uOsc.value = osc; estrellasCielo.visible = osc > 0.05;
+        }
         nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
         mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
         discoSol.visible = I.discoVisible; discoSol.material.color.set(I.discoColor); discoSol.scale.setScalar(420 * I.discoTam);
@@ -300,6 +357,8 @@
         camara.position.set(cam.pos[0], cam.pos[1], cam.pos[2]); camara.lookAt(cam.mira[0], cam.mira[1], cam.mira[2]);
         camara.updateMatrixWorld();
         cupula.position.copy(camara.position);
+        luna.position.copy(camara.position).addScaledVector(haciaLuna, 2300);
+        estrellasCielo.position.copy(camara.position); estrellasCielo.material.uniforms.uT.value = performance.now() / 1000;
         discoSol.position.copy(camara.position).addScaledVector(haciaSol, 2400);
         // hacia dónde mira la cámara respecto del sol: la niebla toma el color del horizonte de ESE lado
         adelante.set(cam.mira[0] - cam.pos[0], 0, cam.mira[2] - cam.pos[2]);
@@ -316,7 +375,7 @@
         // la sombra sigue a lo que se mira: cubre ~340 unidades alrededor
         var fx = cam.mira[0], fz = cam.mira[2];
         sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaLuz.x * 700, haciaLuz.y * 700, fz + haciaLuz.z * 700);
-        sol.castShadow = !!sombraActual && sombraActual.fuente === "sol" && sombraActual.opacidad > 0.01;
+        sol.castShadow = !!sombraActual && sombraActual.fuente !== null && sombraActual.opacidad > 0.01;
         renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h); renderer.setScissorTest(true);
         // primer plano: quien se cruce entre la cámara y el personaje se oculta solo en esta toma
         var ocultos = [], yo = figuras[cam.sigue || "yo"];
@@ -336,6 +395,7 @@
       noche: function () { return nocheK; },
       luz: function () { return luzActual; },
       sombra: function () { return sombraActual; },
+      luna: function () { return lunaActual; },
       sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
     };
     return K;

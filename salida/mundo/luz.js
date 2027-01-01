@@ -64,7 +64,7 @@
    * posSol: { altura, azimut } de Mundo.Sol.posicion (grados)
    * Devuelve colores en "#RRGGBB" y números (sin depender de three.js).
    */
-  function calcular(posSol) {
+  function calcular(posSol, luna) {
     var alt = Math.max(-90, Math.min(90, posSol.altura)), i = 1;
     while (i < TABLA.length - 1 && alt > TABLA[i][0]) i++;
     var a = TABLA[i - 1], b = TABLA[i], f = (alt - a[0]) / (b[0] - a[0]), r = { altura: alt, azimut: posSol.azimut, tramo: tramo(alt) };
@@ -77,6 +77,14 @@
     r.discoVisible = alt > -0.8;
     r.discoColor = mezclar(r.luz, "#FFFFFF", Math.min(0.85, Math.max(0.15, alt / 30)));
     r.discoTam = 1 + 0.35 * Math.max(0, 1 - Math.abs(alt) / 8);
+    // luz de luna (noche.js): aclara un poco el cielo y la escena, en azul, según su fase y altura
+    r.luzLuna = 0;
+    if (luna && luna.altura > 0) {
+      var kl = luna.fraccion * Math.min(1, luna.altura / 15) * r.oscuridad;
+      r.luzLuna = kl;
+      r.cenit = mezclar(r.cenit, "#1A2656", 0.55 * kl); r.horizonte = mezclar(r.horizonte, "#2A3566", 0.5 * kl); r.horizonteSol = mezclar(r.horizonteSol, "#2A3566", 0.5 * kl);
+      r.tinte2D = mezclar(r.tinte2D, "#8A9AD0", 0.45 * kl); r.noche *= 1 - 0.25 * kl;
+    }
     return r;
   }
 
