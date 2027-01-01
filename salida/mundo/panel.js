@@ -25,6 +25,11 @@
   function dosCifras(n) { return String(n).padStart(2, "0"); }
   function horaTxt(min) { min = Math.floor(min); return dosCifras(Math.floor(min / 60) % 24) + ":" + dosCifras(min % 60); }
 
+  function solTxt(f, cfg) {
+    var p = M.Sol.posicion(f, cfg.latitud, cfg.diasPorAnio), dirs = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
+    var dd = M.Sol.duracionDelDia(f.diaDelAnio, cfg.latitud, cfg.diasPorAnio);
+    return "Sol: altura " + p.altura.toFixed(1) + "° · hacia el " + dirs[Math.round(p.azimut / 45) % 8] + " (" + p.azimut.toFixed(0) + "°) · día de " + Math.floor(dd) + " h " + Math.round((dd % 1) * 60) + " min\n";
+  }
   class PanelPrueba {
     /**
      * reloj: el RelojMundo del juego.
@@ -94,6 +99,7 @@
         f.diaDelMes + " de " + f.nombreMes + " (día " + f.diaDelAnio + " del año) · " + f.estacion + "\n" +
         "Hora " + horaTxt(f.minutoDelDia) + "\n" +
         "Luna: " + f.nombreFase + " · edad " + f.edadLuna.toFixed(1) + " d · " + Math.round(f.fraccionIluminada * 100) + "% iluminada\n" +
+        (M.Sol ? solTxt(f, this.reloj.cfg) : "") +
         "Estrellas: giro " + f.anguloSideral.toFixed(1) + "°\n" +
         "t = " + Math.round(f.t).toLocaleString("es") + " s de juego";
       var h = $("mpHora"), d = $("mpDia");
