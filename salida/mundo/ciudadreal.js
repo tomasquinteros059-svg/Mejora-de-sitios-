@@ -1,7 +1,7 @@
 /* =========================================================
  *  Salida · Mundo — CiudadReal: la MISMA ciudad del mapa, en el estilo realista
  *
- *  Los mismos datos que escena3d.js (edificios, calles, canal, plaza, torre del reloj, callejón):
+ *  Los datos del juego (edificios, calles, canal, plaza, torre del reloj, callejón):
  *  cada edificio conserva su lugar, tamaño, puerta y función. Cambia cómo se ve: ladrillo, estuco y
  *  piedra de verdad, ventanas hundidas con marco, tejas, canaletas, vitrinas con toldo en los
  *  comercios, veredas con solera, pasos de cebra, tapas de alcantarilla, faroles y un canal de agua.

@@ -35,6 +35,9 @@ node salida/mundo/prueba_sombras.mjs
 node salida/mundo/prueba_noche.mjs
 node salida/mundo/prueba_clima.mjs
 node salida/mundo/prueba_humedad.mjs
+node salida/mundo/prueba_reparto.mjs
+node salida/mundo/prueba_calidad.mjs
+node salida/mundo/prueba_guia.mjs     # en Chromium: el jugador nunca ve al guía
 node salida/mundo/incrustar.mjs --revisar  # falla si index.html quedó desactualizado
 ```
 
@@ -49,24 +52,15 @@ Vista 3D: botón «3D» (por defecto) en el Nivel 1 y en las cuatro etapas; deba
 Fases: 1 reloj + panel (hecha) · 3D con cámara detrás (hecha) · 2 sol, luz, cielo y crepúsculos (hecha) · 3 sombras y volumen (hecha) · 4 luna y
 estrellas (hecha) · 5 estaciones y clima (hecha) · 6 suelo mojado y agua (hecha) · 7 estilo pintado (hecha).
 
-### Estilo pintado (fase 7) — dónde está cada cosa
+El estilo pintado (contorno de tinta y tres tonos) se reemplazó por el realista y se quitó del juego
+(`kit3d.js` y `escena3d.js` se borraron; quedan en el historial de git). Capturas de cómo se veía:
+`salida/capturas/fase7/antes/`.
 
-| Rasgo del estilo | Cómo se hace | Dónde |
-|---|---|---|
-| Contorno de grosor variable, no negro | El contorno "infla" la forma; un ruido suave en el espacio lo engrosa y afina como la presión de un pincel. Color tinta marrón oscuro (`#1B1410`), que se pierde en la niebla a lo lejos. | `kit3d.js` · `matContorno` |
-| 3 tonos por forma (luz, base, sombra) | Rampa de 3 escalones del material toon; la sombra toma el color del cielo (luz hemisférica). | `kit3d.js` · `rampa` |
-| Cielo con degradado y nubes suaves | Cúpula con degradado + nubes de ruido fbm, tantas como diga el clima; iluminadas del lado del sol y encendidas en el crepúsculo; derivan con el reloj. En 2D, racimos de óvalos con degradado en la misma proyección que el sol. | `kit3d.js` · `matCielo`; `index.html` · `nubes2D` |
-| Profundidad en capas | La niebla toma el color del horizonte y un poco del cénit: lo lejano queda más claro, azulado y con menos contraste. | `kit3d.js` · `dibujar` |
-| Vegetación con detalle | Pasto en matas (una malla repetida), flores, troncos con vetas y musgo del lado sombrío. El pasto de la ciudad cambia con la estación. | `kit3d.js` · `crearPasto`, `Lote.tronco` |
-| Agua con reflejos | Fase 6. | `kit3d.js` · `crearAgua` |
-| Luz propia con halo | Halos de faroles y luciérnagas: puntos que suman luz; se notan más cuanto más oscuro. Luciérnagas sobre todo en noches de primavera y verano. | `kit3d.js` · `crearLuces` |
-| Encuadres variados | La vista "Cómic 3D" arma la lámina con primer plano, plano medio (detrás, por el hombro) y plano general. | `index.html` · `comic3D` |
-
-## Estilo realista (el de ahora)
+## Estilo realista
 
 El juego se ve realista: ciudad, etapas y personas. Solo cambió la imagen; reglas, misiones, textos, controles,
-decisiones de NDAPREMO, reloj, clima y datos guardados son los mismos. El estilo anterior sigue con
-`index.html?estilo=pintado` (y es el que se usa si el navegador no tiene WebGL).
+decisiones de NDAPREMO, reloj, clima y datos guardados son los mismos. Si el navegador no tiene WebGL, o los
+modelos no se pueden bajar (por ejemplo, `index.html` abierto como archivo, sin servidor), se muestra el dibujo 2D.
 
 **Dos formas de jugar**
 - `salida/index.html` por http (`cd salida && python3 -m http.server`): los modelos 3D se cargan a medida que hacen falta
@@ -78,7 +72,7 @@ decisiones de NDAPREMO, reloj, clima y datos guardados son los mismos. El estilo
 **Dónde está cada cosa**
 - `realista.js`, `texturas.js`, `ambiente.js`: luz, cielo, materiales, árboles, pasto, agua, lluvia y suelo mojado.
 - `kitreal.js`, `ciudadreal.js`: la ciudad realista (misma posición, tamaño, puerta y función de cada edificio).
-- `etapas3d.js`: las etapas; con el estilo realista usan el mismo kit (árboles dorados del Bosque, nubes de bruma, rocas).
+- `etapas3d.js`: las etapas; usan el mismo kit realista (árboles dorados del Bosque, nubes de bruma, rocas).
 - `personas3d.js`: personas con esqueleto (caminar, esperar, correr, hablar, escuchar; parpadeo, respiración y mirada).
 - `reparto.js`: qué modelo le toca a cada persona (siempre el mismo), tintes, accesorios del guía y de los seres.
 - `retrato.js`: foto del modelo 3D para las tarjetas de diálogo (se guarda en caché).

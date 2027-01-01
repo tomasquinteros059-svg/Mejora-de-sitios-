@@ -3,7 +3,7 @@
 // Uso:  NODE_PATH=$(npm root -g) node salida/mundo/capturas.mjs antes      → salida/capturas/antes/*.jpg
 //       (opcional) un segundo argumento filtra por nombre de escena: ... antes 1_
 //       Los modelos 3D se cargan con fetch: servir la carpeta salida/ y pasar SALIDA_URL=http://localhost:8765
-//       (SALIDA_QS="?estilo=pintado" fuerza el estilo anterior)
+//       (SALIDA_QS agrega parámetros a la dirección del juego)
 import { createRequire } from "module";
 import { fileURLToPath } from "url";
 import path from "path";

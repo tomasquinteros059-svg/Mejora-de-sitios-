@@ -32,15 +32,13 @@
     return function () { a = (a + 0x6D2B79F5) >>> 0; var t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   }
 
-  // ── Estilo: pintado (Kit3D) o realista (KitReal, misma interfaz) ──
-  //  En el realista, árboles, nubes y rocas se juntan y se arman al final (árboles de verdad
-  //  instanciados, nubes de bruma con volumen, rocas irregulares). Nada cambia de lugar.
+  // ── Kit realista (KitReal): árboles, nubes y rocas se juntan y se arman al final
+  //  (árboles de verdad instanciados, nubes de bruma con volumen, rocas irregulares). Nada cambia de lugar.
   var REAL = null;
   function kit(THREE, op) {
-    var real = !!(M.usarRealista && M.usarRealista() && M.KitReal && M.Realista);
-    REAL = real ? { arboles: [], nubes: [] } : null;
-    if (real) op.estacion = false;   // las etapas no cambian con las estaciones (el bosque es dorado siempre)
-    return (real ? M.KitReal : M.Kit3D).crear(THREE, PALETA, op);
+    REAL = { arboles: [], nubes: [] };
+    op.estacion = false;   // las etapas no cambian con las estaciones (el bosque es dorado siempre)
+    return M.KitReal.crear(THREE, PALETA, op);
   }
   function terminar(K) {
     if (!REAL) return K;

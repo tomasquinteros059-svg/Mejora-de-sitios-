@@ -2,7 +2,7 @@
  *  Salida · Mundo — Iluminacion: el color del cielo y de la luz según el sol
  *
  *  Función pura: recibe la posición del sol (sol.js) y devuelve TODOS los
- *  colores e intensidades del momento. La usan el 3D (kit3d.js) y las vistas
+ *  colores e intensidades del momento. La usan el 3D (kitreal.js) y las vistas
  *  2D del juego, así que las dos cuentan la misma hora.
  *
  *  Tramos (altura del sol sobre el horizonte):

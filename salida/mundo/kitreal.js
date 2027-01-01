@@ -1,7 +1,7 @@
 /* =========================================================
  *  Salida · Mundo — KitReal: lo que comparten las escenas 3D en el estilo realista
  *
- *  Tiene la MISMA interfaz que Kit3D (kit3d.js): las escenas (la ciudad y las etapas) piden
+ *  Es el kit de todas las escenas 3D: las escenas (la ciudad y las etapas) piden
  *  lotes de formas, agua, pasto, copas, luces, y el juego llama ponerLuz / ponerActores /
  *  ponerExtras / dibujar / proyectar igual que antes. Lo que cambia es cómo se ve:
  *   - materiales físicos (color, rugosidad, relieve) en vez de 3 tonos, y sin contornos;
@@ -59,7 +59,7 @@
     op = op || {}; paleta = paleta || {};
     var R = M.Realista, A = M.Ambiente, escena = new THREE.Scene(), col = new THREE.Color();
 
-    // ── Formas con color por vértice (misma API que Kit3D) ──
+    // ── Formas con color por vértice ──
     var rampa = new THREE.DataTexture(new Uint8Array([90, 175, 255]), 3, 1, THREE.RedFormat);
     rampa.minFilter = rampa.magFilter = THREE.NearestFilter; rampa.needsUpdate = true;
     function pintar(g, c) {

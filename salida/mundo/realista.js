@@ -1,12 +1,12 @@
 /* =========================================================
  *  Salida · Mundo — piezas del estilo realista (cielo, luz, calle, edificios, árboles)
  *
- *  Reemplaza al estilo pintado (kit3d.js) cuando se activa la opción realista.
+ *  Luz, cielo y materiales del 3D realista (el único estilo 3D del juego).
  *  Usa los mismos módulos puros de siempre: reloj → Sol.posicion → Iluminacion.calcular.
  *
  *  Términos:
  *   - material físico (MeshStandardMaterial): la luz se calcula con color, rugosidad y relieve,
- *     como en un videojuego realista (en vez de los 3 tonos del estilo pintado).
+ *     como en un videojuego realista.
  *   - mapa de entorno: una foto del cielo alrededor que los materiales usan como luz ambiente
  *     y para sus reflejos (el vidrio refleja el cielo). Se arma con PMREMGenerator y solo se
  *     rehace cuando la luz cambia lo suficiente (es caro).

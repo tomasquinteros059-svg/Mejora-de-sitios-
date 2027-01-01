@@ -2,7 +2,7 @@
  *  Salida · Mundo — Sombras: hacia dónde, qué tan largas y qué tan fuertes
  *
  *  Función pura, como luz.js: recibe la posición del sol (sol.js) y devuelve
- *  la geometría de TODAS las sombras del momento. La usan el 3D (kit3d.js)
+ *  la geometría de TODAS las sombras del momento. La usan el 3D (kitreal.js)
  *  y las viñetas 2D, así que la sombra del 3D y la del cómic coinciden.
  *
  *   - Dirección: opuesta al sol (si el sol está al norte, la sombra va al sur).
