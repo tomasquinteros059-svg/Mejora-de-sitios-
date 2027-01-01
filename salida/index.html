@@ -798,6 +798,257 @@ canvas#trail { width: 100%; height: auto; border-radius: 10px; background: var(-
     .catch(function () { estado("NDAPREMO: sin conexión"); });
 })();
 </script>
+<!-- mundo:inicio · generado por salida/mundo/incrustar.mjs: editar los archivos de salida/mundo/, no esto -->
+<script>
+/* ── mundo/config.js ── */
+/* =========================================================
+ *  Salida · Mundo — parámetros del cielo, la luz y el tiempo
+ *  ÚNICO lugar donde se cambian. Todo lo demás se calcula desde acá.
+ *
+ *  Después de editar:  node salida/mundo/incrustar.mjs
+ *  (copia los archivos de esta carpeta dentro de salida/index.html)
+ * ========================================================= */
+(function (raiz) {
+  var M = raiz.Mundo = raiz.Mundo || {};
+  M.CONFIG = Object.freeze({
+    // Escala de tiempo: cuántos minutos reales dura un día de juego (a velocidad x1 del juego).
+    // 24 → 1 minuto de juego por cada segundo real. El selector x1/x3/x8 del juego la multiplica.
+    minutosRealesPorDia: 24,
+
+    // Latitud del mundo, en grados. Negativa = hemisferio sur.
+    latitud: -33,
+
+    // Calendario
+    diasPorAnio: 365,
+    fechaInicio: { dia: 1, mes: 11 },   // 1 de noviembre: primavera en el hemisferio sur
+    horaInicio: 7,                      // el juego arranca a las 7:00
+
+    // Luna
+    mesLunarDias: 29.53,
+    edadLunaInicio: 7.4,                // días desde la luna nueva al empezar (7,4 ≈ cuarto creciente)
+
+    // Estrellas: un día sidéreo = 23 h 56 min 4 s
+    diaSideralSegundos: 23 * 3600 + 56 * 60 + 4,
+
+    // Rendimiento: la luz y las sombras se recalculan cuando el reloj avanzó al menos esto
+    recalcularCadaMinutos: 1
+  });
+})(typeof window !== "undefined" ? window : globalThis);
+
+/* ── mundo/reloj.js ── */
+/* =========================================================
+ *  Salida · Mundo — RelojMundo: el ÚNICO reloj del juego
+ *
+ *  Guarda una sola variable: t = segundos de juego transcurridos desde la
+ *  medianoche de la fecha de inicio. Todo lo demás (hora, día del año,
+ *  estación, edad de la luna, giro de las estrellas) se CALCULA desde t con
+ *  funciones puras: mismas entradas → mismas salidas, sin estado escondido.
+ *  Por eso, si saltás a cualquier fecha y hora, todo queda correcto.
+ * ========================================================= */
+(function (raiz) {
+  var M = raiz.Mundo = raiz.Mundo || {};
+  var DIA = 86400;
+  var LARGO_MES = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  var NOMBRE_MES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+  var FASES = ["luna nueva", "creciente", "cuarto creciente", "gibosa creciente", "luna llena", "gibosa menguante", "cuarto menguante", "menguante"];
+
+  function mod(a, n) { return ((a % n) + n) % n; }
+
+  // Días en que empieza cada mes, escalados si el año no dura 365 días.
+  function iniciosDeMes(diasPorAnio) {
+    var k = diasPorAnio / 365, acc = 0, r = [];
+    for (var i = 0; i < 12; i++) { r.push(acc * k); acc += LARGO_MES[i]; }
+    return r;
+  }
+
+  // Estación: hemisferio sur → verano dic-feb, otoño mar-may, invierno jun-ago, primavera sep-nov.
+  function estacionDeMes(mes0, latitud) {
+    var sur = ["verano", "verano", "otoño", "otoño", "otoño", "invierno", "invierno", "invierno", "primavera", "primavera", "primavera", "verano"];
+    var opuesta = { verano: "invierno", invierno: "verano", otoño: "primavera", primavera: "otoño" };
+    return latitud < 0 ? sur[mes0] : opuesta[sur[mes0]];
+  }
+
+  /**
+   * calcular(t, cfg): la función pura central. Devuelve una "foto" del
+   * calendario y del cielo para el instante t (segundos de juego).
+   */
+  function calcular(t, cfg) {
+    var inicios = iniciosDeMes(cfg.diasPorAnio);
+    var dia0 = inicios[cfg.fechaInicio.mes - 1] + (cfg.fechaInicio.dia - 1);   // día del año (desde 0) de la fecha de inicio
+    var dias = t / DIA;                                                       // días de juego transcurridos (con decimales)
+    var A = dia0 + dias;                                                      // días desde el 1 de enero del año 1
+    var enAnio = mod(A, cfg.diasPorAnio);
+    var mes0 = 11; while (mes0 > 0 && inicios[mes0] > enAnio) mes0--;
+    var minutoDelDia = mod(t, DIA) / 60;
+    var edadLuna = mod(cfg.edadLunaInicio + dias, cfg.mesLunarDias);
+    var faseLuna = edadLuna / cfg.mesLunarDias;                              // 0 = nueva, 0,5 = llena
+    var equinoccio = cfg.diasPorAnio * 79 / 365 + 0.5;                        // mediodía del equinoccio de marzo
+    return {
+      t: t,
+      diaJuego: Math.floor(dias) + 1,                  // "Día 1", "Día 2"… del juego
+      minutoDelDia: minutoDelDia,
+      hora: minutoDelDia / 60,                         // 0..24 (hora solar: 12:00 = sol en lo más alto)
+      anio: Math.floor(A / cfg.diasPorAnio) + 1,
+      diaDelAnio: Math.floor(enAnio) + 1,              // N: 1..365
+      diaDelAnioExacto: enAnio,                        // con decimales, para transiciones suaves
+      mes: mes0 + 1, nombreMes: NOMBRE_MES[mes0],
+      diaDelMes: Math.floor(enAnio - inicios[mes0]) + 1,
+      estacion: estacionDeMes(mes0, cfg.latitud),
+      edadLuna: edadLuna,
+      fraccionIluminada: (1 - Math.cos(2 * Math.PI * faseLuna)) / 2,
+      nombreFase: FASES[Math.floor(faseLuna * 8 + 0.5) % 8],
+      // Giro del cielo estrellado: 360° por cada día sidéreo (23 h 56 min 4 s).
+      // 0° = cómo está el cielo al mediodía del equinoccio de marzo.
+      anguloSideral: mod(360 * (A - equinoccio) * DIA / cfg.diaSideralSegundos, 360)
+    };
+  }
+
+  class RelojMundo {
+    constructor(cfg) {
+      this.cfg = cfg;
+      this.t = (cfg.horaInicio || 0) * 3600;
+      this._foto = null;
+    }
+    // ── leer ──
+    foto() { if (!this._foto || this._foto.t !== this.t) this._foto = calcular(this.t, this.cfg); return this._foto; }
+    minutoDelDia() { return this.foto().minutoDelDia; }
+    diaJuego() { return this.foto().diaJuego; }
+    // ── avanzar ──
+    // segundos reales → segundos de juego según la escala (24 min reales = 1 día)
+    avanzarReal(segReales) { if (segReales > 0) this.t += segReales * DIA / (this.cfg.minutosRealesPorDia * 60); }
+    // ── saltar (todo queda correcto porque se recalcula desde t) ──
+    fijar(t) { this.t = Math.max(0, t); }
+    inicioDelDia() { return Math.floor(this.t / DIA) * DIA; }
+    fijarMinutoDelDia(m) { this.fijar(this.inicioDelDia() + m * 60); }            // mismo día
+    fijarDiaJuego(d) { this.fijar(this.t + (d - this.diaJuego()) * DIA); }          // misma hora
+    irASiguiente(m) {                                                               // próxima vez que sean las m (minutos)
+      var d = this.inicioDelDia() + m * 60; if (d <= this.t) d += DIA; this.fijar(d);
+    }
+    irADiaDelAnio(N) {                                                              // próxima vez que sea el día N, misma hora
+      var f = this.foto(), k = mod(N - f.diaDelAnio, this.cfg.diasPorAnio); this.fijar(this.t + k * DIA);
+    }
+    irAEdadLunar(edad) {                                                            // próximo día con esa edad lunar, misma hora
+      var f = this.foto(), k = Math.round(mod(edad - f.edadLuna, this.cfg.mesLunarDias)); this.fijar(this.t + k * DIA);
+    }
+  }
+
+  M.calcular = calcular;
+  M.RelojMundo = RelojMundo;
+  M.FASES_LUNA = FASES;
+})(typeof window !== "undefined" ? window : globalThis);
+
+/* ── mundo/panel.js ── */
+/* =========================================================
+ *  Salida · Mundo — PanelPrueba: panel oculto de depuración
+ *
+ *  Cómo abrirlo:  tecla º o ` (al lado del 1), o abrir el juego con ?prueba=1
+ *                 (aparece un botón "Reloj" abajo a la izquierda, útil en el celular).
+ *  Mientras está abierto, el juego se pausa y el tiempo lo maneja el panel.
+ *  El panel solo MUEVE el reloj único; nunca pinta ni cambia nada por su cuenta.
+ * ========================================================= */
+(function (raiz) {
+  var M = raiz.Mundo = raiz.Mundo || {};
+  M.prueba = M.prueba || { activo: false, lluviaForzada: false };
+
+  var CSS = "" +
+    "#mpBtn{position:fixed;left:8px;bottom:8px;z-index:9998;font:700 13px 'Atkinson Hyperlegible',sans-serif;background:#1B1410;color:#FFB547;border:2px solid #FFB547;border-radius:8px;padding:6px 10px}" +
+    "#mpPanel{position:fixed;left:8px;bottom:8px;z-index:9999;width:min(360px,calc(100vw - 16px));max-height:70vh;overflow:auto;background:rgba(27,20,16,.96);color:#FAF0D7;border:2px solid #FFB547;border-radius:10px;padding:10px 12px;font:14px/1.35 'Atkinson Hyperlegible',sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.5)}" +
+    "#mpPanel h4{margin:0 0 6px;font:800 13px Unbounded,sans-serif;color:#FFB547;display:flex;justify-content:space-between;align-items:center}" +
+    "#mpPanel label{display:block;margin:8px 0 2px;font-weight:700}" +
+    "#mpPanel input[type=range]{width:100%;accent-color:#FFB547}" +
+    "#mpPanel select,#mpPanel button{font:inherit;background:#3A2A20;color:#FAF0D7;border:1px solid #8A6A4A;border-radius:6px;padding:3px 8px}" +
+    "#mpPanel button[aria-pressed=true]{background:#FFB547;color:#1B1410;border-color:#FFB547}" +
+    "#mpPanel .fila{display:flex;gap:6px;flex-wrap:wrap;align-items:center}" +
+    "#mpLee{background:#0F0B08;border-radius:6px;padding:6px 8px;font:12.5px/1.5 ui-monospace,monospace;white-space:pre-wrap}";
+
+  function el(tag, attrs, html) { var e = document.createElement(tag); for (var k in attrs) e.setAttribute(k, attrs[k]); if (html != null) e.innerHTML = html; return e; }
+  function dosCifras(n) { return String(n).padStart(2, "0"); }
+  function horaTxt(min) { min = Math.floor(min); return dosCifras(Math.floor(min / 60) % 24) + ":" + dosCifras(min % 60); }
+
+  class PanelPrueba {
+    /**
+     * reloj: el RelojMundo del juego.
+     * op.alTomarControl / op.alSoltarControl: el juego se pausa y se reanuda.
+     */
+    constructor(reloj, op) {
+      this.reloj = reloj; this.op = op || {}; this.abierto = false; this.velocidad = 0; this._lee = 0;
+      if (typeof document === "undefined") return;
+      var st = el("style", {}); st.textContent = CSS; document.head.appendChild(st);
+      var self = this;
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "º" || e.key === "`" || e.code === "Backquote") { if (/INPUT|TEXTAREA|SELECT/.test((e.target || {}).tagName || "")) return; e.preventDefault(); self.alternar(); }
+      });
+      if (/[?&]prueba=1\b/.test(location.search)) {
+        this.btn = el("button", { id: "mpBtn", type: "button" }, "Reloj");
+        this.btn.addEventListener("click", function () { self.abrir(); });
+        document.body.appendChild(this.btn);
+      }
+    }
+    alternar() { if (this.abierto) this.cerrar(); else this.abrir(); }
+    abrir() {
+      if (this.abierto) return; this.abierto = true; M.prueba.activo = true;
+      if (this.op.alTomarControl) this.op.alTomarControl();
+      if (this.btn) this.btn.hidden = true;
+      this._armar(); this._leer(true);
+    }
+    cerrar() {
+      if (!this.abierto) return; this.abierto = false; M.prueba.activo = false; this.velocidad = 0;
+      if (this.caja) this.caja.remove(); this.caja = null;
+      if (this.btn) this.btn.hidden = false;
+      if (this.op.alSoltarControl) this.op.alSoltarControl();
+    }
+    _armar() {
+      var self = this, R = this.reloj, cfg = R.cfg;
+      var fases = M.FASES_LUNA.map(function (n, i) { return '<option value="' + i + '">' + n + "</option>"; }).join("");
+      var c = this.caja = el("div", { id: "mpPanel", role: "dialog", "aria-label": "Panel de prueba del reloj" },
+        '<h4>Panel de prueba · reloj único <button type="button" id="mpX" aria-label="Cerrar">✕</button></h4>' +
+        '<div id="mpLee"></div>' +
+        '<label for="mpHora">Hora: <span id="mpHoraV"></span></label><input id="mpHora" type="range" min="0" max="1439" step="1">' +
+        '<label for="mpDia">Día del año: <span id="mpDiaV"></span></label><input id="mpDia" type="range" min="1" max="' + cfg.diasPorAnio + '" step="1">' +
+        '<label for="mpFase">Fase lunar (salta al próximo día con esa fase, misma hora)</label><select id="mpFase">' + fases + "</select>" +
+        '<label>Velocidad del tiempo</label><div class="fila" id="mpVel">' +
+          '<button type="button" data-v="0">Pausa</button><button type="button" data-v="1">x1</button><button type="button" data-v="60">x60</button><button type="button" data-v="1000">x1000</button></div>' +
+        '<label>Clima</label><div class="fila"><button type="button" id="mpLluvia"></button><span style="opacity:.75">(se verá desde la fase 5)</span></div>');
+      document.body.appendChild(c);
+      var $ = function (id) { return c.querySelector("#" + id); };
+      $("mpX").addEventListener("click", function () { self.cerrar(); });
+      $("mpHora").addEventListener("input", function () { R.fijarMinutoDelDia(+this.value); self._leer(true); });
+      $("mpDia").addEventListener("input", function () { R.irADiaDelAnio(+this.value); self._leer(true); });
+      $("mpFase").addEventListener("change", function () { R.irAEdadLunar(+this.value * cfg.mesLunarDias / 8); self._leer(true); });
+      $("mpVel").addEventListener("click", function (e) { var b = e.target.closest("button[data-v]"); if (!b) return; self.velocidad = +b.getAttribute("data-v"); self._leer(true); });
+      $("mpLluvia").addEventListener("click", function () { M.prueba.lluviaForzada = !M.prueba.lluviaForzada; self._leer(true); });
+      // que arrastrar un deslizador no mueva al personaje
+      c.addEventListener("keydown", function (e) { e.stopPropagation(); });
+    }
+    // Se llama una vez por cuadro desde el bucle del juego.
+    tick(dtReal) {
+      if (!this.abierto) return;
+      if (this.velocidad > 0) this.reloj.avanzarReal(dtReal * this.velocidad);
+      this._lee += dtReal; if (this._lee > 0.2) this._leer(false);
+    }
+    _leer(todo) {
+      if (!this.caja) return; this._lee = 0;
+      var f = this.reloj.foto(), c = this.caja, $ = function (id) { return c.querySelector("#" + id); };
+      $("mpLee").textContent =
+        "Día de juego " + f.diaJuego + " · año " + f.anio + "\n" +
+        f.diaDelMes + " de " + f.nombreMes + " (día " + f.diaDelAnio + " del año) · " + f.estacion + "\n" +
+        "Hora " + horaTxt(f.minutoDelDia) + "\n" +
+        "Luna: " + f.nombreFase + " · edad " + f.edadLuna.toFixed(1) + " d · " + Math.round(f.fraccionIluminada * 100) + "% iluminada\n" +
+        "Estrellas: giro " + f.anguloSideral.toFixed(1) + "°\n" +
+        "t = " + Math.round(f.t).toLocaleString("es") + " s de juego";
+      var h = $("mpHora"), d = $("mpDia");
+      if (todo || document.activeElement !== h) h.value = Math.floor(f.minutoDelDia);
+      if (todo || document.activeElement !== d) d.value = f.diaDelAnio;
+      $("mpHoraV").textContent = horaTxt(f.minutoDelDia); $("mpDiaV").textContent = f.diaDelAnio + " (" + f.diaDelMes + " de " + f.nombreMes + ")";
+      if (document.activeElement !== $("mpFase")) $("mpFase").value = String(Math.floor(f.edadLuna / this.reloj.cfg.mesLunarDias * 8 + 0.5) % 8);
+      Array.prototype.forEach.call($("mpVel").children, function (b) { b.setAttribute("aria-pressed", String(+b.getAttribute("data-v") === this.velocidad)); }, this);
+      $("mpLluvia").textContent = "Lluvia: " + (M.prueba.lluviaForzada ? "sí" : "no"); $("mpLluvia").setAttribute("aria-pressed", String(M.prueba.lluviaForzada));
+    }
+  }
+  M.PanelPrueba = PanelPrueba;
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
+<!-- mundo:fin -->
 <script>
 (function () {
   "use strict";
@@ -999,6 +1250,16 @@ canvas#trail { width: 100%; height: auto; border-radius: 10px; background: var(-
     decisions: [], log: [], nextThreatAt: 0, visionPlanned: null, tempShown: {}, passed: false,
     autoSendAt: 0, rt: 0
   };
+  // ── Reloj único (salida/mundo/reloj.js): G.minute y G.day ya no son variables propias,
+  //    se leen y se escriben sobre el único reloj del mundo. ──
+  var RELOJ = new Mundo.RelojMundo(Mundo.CONFIG);
+  Object.defineProperty(G, "minute", { get: function () { return RELOJ.minutoDelDia(); }, set: function (m) { RELOJ.fijarMinutoDelDia(m); } });
+  Object.defineProperty(G, "day", { get: function () { return RELOJ.diaJuego(); }, set: function (d) { RELOJ.fijarDiaJuego(d); } });
+  var pausaAntesPrueba = false;
+  var PRUEBA = new Mundo.PanelPrueba(RELOJ, {
+    alTomarControl: function () { pausaAntesPrueba = G.paused; G.paused = true; },
+    alSoltarControl: function () { G.paused = pausaAntesPrueba; }
+  });
   function clockStr(m) { m = Math.floor(m); return String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); }
 
   // Patrullas de policía (siempre en la calle de día)
@@ -1470,7 +1731,7 @@ canvas#trail { width: 100%; height: auto; border-radius: 10px; background: var(-
   function update(dt) {
     G.rt += dt;
     var prevMin = G.minute;
-    G.minute += dt * G.speed;
+    RELOJ.avanzarReal(dt * G.speed);
     var tMin = G.minute;
     updateNPCs(dt, tMin);
 
@@ -2426,7 +2687,7 @@ canvas#trail { width: 100%; height: auto; border-radius: 10px; background: var(-
   $("btnPortalGo").addEventListener("click", function () { $("ovPortal").hidden = true; startDios(); });
 
   function updateLibre(dt) {
-    G.rt += dt; G.minute += dt * G.speed * 0.6; if (G.minute >= 1320) G.minute = 420;
+    G.rt += dt; RELOJ.avanzarReal(dt * G.speed * 0.6); if (G.minute >= 1320) RELOJ.irASiguiente(420);
     var a = 0, d = 0, run = keys["shift"], pad = readPad();
     if (!typing()) { if (keys["a"]) a -= 1; if (keys["d"]) a += 1; if (keys["w"]) d -= 1; if (keys["s"]) d += 1; }
     if (pad) { a += pad.x; d += pad.y; run = run || pad.run; }
@@ -2685,7 +2946,7 @@ canvas#trail { width: 100%; height: auto; border-radius: 10px; background: var(-
   document.querySelectorAll("[data-ecmd]").forEach(function (b) { b.addEventListener("click", function () { e3Command(b.getAttribute("data-ecmd")); }); });
   bindViews("vwE", function (v) { if (E3) E3.view = v; });
   function updateE3(dt) {
-    G.rt += dt; G.minute += dt * G.speed * 0.6; if (G.minute >= 1320) G.minute = 420; updateNPCs(dt, G.minute);
+    G.rt += dt; RELOJ.avanzarReal(dt * G.speed * 0.6); if (G.minute >= 1320) RELOJ.irASiguiente(420); updateNPCs(dt, G.minute);
     var a = 0, d = 0, run = keys["shift"], pad = readPad();
     if (!typing()) { if (keys["a"]) a -= 1; if (keys["d"]) a += 1; if (keys["w"]) d -= 1; if (keys["s"]) d += 1; }
     if (pad) { a += pad.x; d += pad.y; run = run || pad.run; }
@@ -2912,7 +3173,7 @@ canvas#trail { width: 100%; height: auto; border-radius: 10px; background: var(-
     if (best) { GOD.px = best.is.x - 60; GOD.py = best.is.y - 120; GOD.gx = best.is.x + 60; GOD.gy = best.is.y - 120; subD("Volaron juntos a " + best.is.name + ".", "s"); }
   });
   function updateDios(dt) {
-    G.rt += dt; G.minute += dt * G.speed * 0.6; if (G.minute >= 1320) G.minute = 420;
+    G.rt += dt; RELOJ.avanzarReal(dt * G.speed * 0.6); if (G.minute >= 1320) RELOJ.irASiguiente(420);
     updateNPCs(dt, G.minute);
     var sp = (keys["shift"] ? 420 : 260) * dt;
     if (!typing()) {
@@ -3111,7 +3372,7 @@ canvas#trail { width: 100%; height: auto; border-radius: 10px; background: var(-
     o.dir = Math.atan2(ay, ax); o.walk += sp * 0.1;
   }
   function updateGob(dt) {
-    G.rt += dt; G.minute += dt * G.speed * 0.6; if (G.minute >= 1320) G.minute = 420; updateNPCs(dt, G.minute);
+    G.rt += dt; RELOJ.avanzarReal(dt * G.speed * 0.6); if (G.minute >= 1320) RELOJ.irASiguiente(420); updateNPCs(dt, G.minute);
     var run = keys["shift"], ax = 0, ay = 0, pad = readPad();
     if (!typing()) { if (keys["a"]) ax -= 1; if (keys["d"]) ax += 1; if (keys["w"]) ay -= 1; if (keys["s"]) ay += 1; }
     if (pad) { ax += pad.x; ay += pad.y; }
@@ -3578,6 +3839,7 @@ canvas#trail { width: 100%; height: auto; border-radius: 10px; background: var(-
   var last = 0, lastHud = 0;
   function frame(ts) {
     var dt = last ? Math.min(0.05, (ts - last) / 1000) : 0; last = ts;
+    PRUEBA.tick(dt);
     if (G.mode === "gob") {
       if (!G.paused) updateGob(dt);
       renderCanal(ts);
@@ -3601,14 +3863,14 @@ canvas#trail { width: 100%; height: auto; border-radius: 10px; background: var(-
       requestAnimationFrame(frame); return;
     }
     if (G.started && !G.paused) update(dt);
-    else if (!G.started) { G.minute = 420; updateNPCs(dt, 470); G.pl.x = PLAZA.x + PLAZA.w / 2; G.pl.y = PLAZA.y + PLAZA.h / 2; G.gd.x = G.pl.x + 140; G.gd.y = G.pl.y; }
+    else if (!G.started && !Mundo.prueba.activo) { G.minute = 420; updateNPCs(dt, 470); G.pl.x = PLAZA.x + PLAZA.w / 2; G.pl.y = PLAZA.y + PLAZA.h / 2; G.gd.x = G.pl.x + 140; G.gd.y = G.pl.y; }
     render();
     if (ts - lastHud > 250) { lastHud = ts; hud(); }
     requestAnimationFrame(frame);
   }
   renderActive();
   requestAnimationFrame(frame);
-  window.__salida = G; // para pruebas
+  window.__salida = G; window.__reloj = RELOJ; // para pruebas
   window.__salidaT = { gobFinale: gobFinale, startRule: startRule, nextCrisis: nextCrisis, resolveCrisis: resolveCrisis, captorDecides: captorDecides, supervisor: supervisor, treason: treason, ndPct: ndPct, ndDom: ndDom };
 })();
 </script>
