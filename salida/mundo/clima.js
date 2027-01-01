@@ -16,8 +16,9 @@
  *  Neblina: la de la estación (invierno), más fuerte a primera hora, y algo
  *  más con lluvia.
  *
- *  Panel de prueba: `Clima.forzar = "lluvia"` o `"seco"` pisa la tirada;
- *  `null` vuelve al clima del reloj.
+ *  Panel de prueba: `Clima.poner("lluvia" | "seco" | null, t)` pisa la tirada
+ *  desde el instante t en adelante (antes de t queda el clima del reloj, así
+ *  la humedad del suelo sube y baja de a poco). `Clima.forzar` pisa siempre.
  * ========================================================= */
 (function (raiz) {
   var M = raiz.Mundo = raiz.Mundo || {};
@@ -46,12 +47,24 @@
     });
     var fondo = hoy.fondo + (man.fondo - hoy.fondo) * suave(0, 1, frac);
     var nubosidad = Math.max(nubes, fondo);
-    if (Clima.forzar === "lluvia") { lluvia = 0.8; nubosidad = 0.95; }
-    else if (Clima.forzar === "seco") { lluvia = 0; nubosidad = Math.min(nubosidad, 0.1); }
+    var fz = modoEn(foto.t);
+    if (fz === "lluvia") { lluvia = 0.8; nubosidad = 0.95; }
+    else if (fz === "seco") { lluvia = 0; nubosidad = Math.min(nubosidad, 0.1); }
     var manana = Math.exp(-Math.pow((foto.hora - 7) / 2.2, 2));
     var niebla = Math.min(1, est.niebla * (0.25 + 0.75 * manana) + 0.35 * lluvia);
     return { lluvia: lluvia, nubosidad: nubosidad, niebla: niebla, viento: 0.2 + 0.6 * lluvia, estacion: est };
   }
 
-  var Clima = M.Clima = { calcular: calcular, tirada: tirada, forzar: null };
+  // Qué forzó el panel en el instante t: el último tramo que empezó antes de t (o `forzar`, que rige siempre).
+  function modoEn(t) {
+    if (Clima.forzar != null) return Clima.forzar;
+    var m = null; for (var i = 0; i < Clima.tramos.length; i++) if (Clima.tramos[i].desde <= t) m = Clima.tramos[i].modo; return m;
+  }
+  /** El panel: desde el instante t, el clima es modo ("lluvia" | "seco" | null = el del reloj). */
+  function poner(modo, t) {
+    Clima.tramos = Clima.tramos.filter(function (x) { return x.desde < t; }); Clima.tramos.push({ desde: t, modo: modo });
+    Clima.cambio = (Clima.cambio || 0) + 1;
+  }
+
+  var Clima = M.Clima = { calcular: calcular, tirada: tirada, forzar: null, tramos: [], poner: poner, modoEn: modoEn };
 })(typeof window !== "undefined" ? window : globalThis);

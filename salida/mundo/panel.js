@@ -39,7 +39,8 @@
   function climaTxt(f, cfg) {
     var c = M.Clima.calcular(f, cfg), e = c.estacion, p = e.pesos, pc = function (x) { return Math.round(x * 100) + "%"; };
     return "Estación: " + e.nombre + " (verano " + pc(p.verano) + " · otoño " + pc(p.otono) + " · invierno " + pc(p.invierno) + " · primavera " + pc(p.primavera) + ")\n" +
-      "Clima: nubes " + pc(c.nubosidad) + " · lluvia " + pc(c.lluvia) + " · neblina " + pc(c.niebla) + "\n";
+      "Clima: nubes " + pc(c.nubosidad) + " · lluvia " + pc(c.lluvia) + " · neblina " + pc(c.niebla) + "\n" +
+      (M.Humedad ? (function (hm) { return "Suelo: humedad " + pc(hm.humedad) + " · charcos " + pc(hm.charcos) + "\n"; })(M.Humedad.calcular(f.t, cfg)) : "");
   }
   class PanelPrueba {
     /**
@@ -94,8 +95,9 @@
       $("mpVel").addEventListener("click", function (e) { var b = e.target.closest("button[data-v]"); if (!b) return; self.velocidad = +b.getAttribute("data-v"); self._leer(true); });
       $("mpLluvia").addEventListener("click", function () {
         var C = M.Clima; if (!C) return;
-        C.forzar = C.forzar == null ? "lluvia" : C.forzar === "lluvia" ? "seco" : null; C.cambio = (C.cambio || 0) + 1;   // cambio: que la luz se recalcule ya
-        M.prueba.lluviaForzada = C.forzar === "lluvia"; self._leer(true);
+        var t = self.reloj.t, ahora = C.modoEn(t);
+        C.poner(ahora == null ? "lluvia" : ahora === "lluvia" ? "seco" : null, t);   // desde ahora en adelante; poner() avisa que la luz se recalcule ya
+        M.prueba.lluviaForzada = C.modoEn(t) === "lluvia"; self._leer(true);
       });
       // que arrastrar un deslizador no mueva al personaje
       c.addEventListener("keydown", function (e) { e.stopPropagation(); });
@@ -125,7 +127,7 @@
       $("mpHoraV").textContent = horaTxt(f.minutoDelDia); $("mpDiaV").textContent = f.diaDelAnio + " (" + f.diaDelMes + " de " + f.nombreMes + ")";
       if (document.activeElement !== $("mpFase")) $("mpFase").value = String(Math.floor(f.edadLuna / this.reloj.cfg.mesLunarDias * 8 + 0.5) % 8);
       Array.prototype.forEach.call($("mpVel").children, function (b) { b.setAttribute("aria-pressed", String(+b.getAttribute("data-v") === this.velocidad)); }, this);
-      var fz = M.Clima ? M.Clima.forzar : null;
+      var fz = M.Clima ? M.Clima.modoEn(this.reloj.t) : null;
       $("mpLluvia").textContent = "Clima: " + (fz === "lluvia" ? "lluvia forzada" : fz === "seco" ? "seco forzado" : "automático"); $("mpLluvia").setAttribute("aria-pressed", String(fz != null));
     }
   }

@@ -48,12 +48,18 @@
     // ── La ciudad (estática: se arma una vez) ──
     (function construirCiudad() {
       var L = new Lote(), V = new Lote(), F = new Lote();
-      L.caja(-400, -4, -400, W + 800, 4, H + 800, paleta.suelo);
+      // El canal ocupa la mitad sur de su fila; la mitad norte es vereda (por ahí caminan los vecinos y el jugador, como en 2D)
+      var zc0 = CY + 8, zc1 = CY + T / 2 - 4;   // el suelo se corta donde va el agua (antes la tapaba)
+      L.caja(-400, -4, -400, W + 800, 4, zc0 + 400, paleta.suelo); L.caja(-400, -4, zc1, W + 800, 4, H + 400 - zc1, paleta.suelo);
+      L.caja(-400, -4, zc0, 400, 4, zc1 - zc0, paleta.suelo); L.caja(W, -4, zc0, 400, 4, zc1 - zc0, paleta.suelo);   // fuera de la ciudad el canal no sigue
       mundo.VX.forEach(function (x) { L.caja(x - T / 2, 0, 0, T, 0.2, H, paleta.calle); });
       mundo.HY.forEach(function (y) { if (Math.abs(y - CY) > 1) L.caja(0, 0, y - T / 2, W, 0.21, T, paleta.calle); });
       // canal con muros de piedra y puentes
-      L.caja(0, -3.5, CY - T / 2 + 4, W, 2.4, T - 8, paleta.agua);
-      L.caja(0, -3.5, CY - T / 2, W, 3.7, 4, paleta.muroCanal, 0.6); L.caja(0, -3.5, CY + T / 2 - 4, W, 3.7, 4, paleta.muroCanal, 0.6);
+      L.caja(0, 0, CY - T / 2, W, 0.21, zc0 - 2 - (CY - T / 2), paleta.calle);   // la vereda del canal
+      L.caja(0, -3.5, zc0, W, 2.4, zc1 - zc0, paleta.agua);
+      K.agua({ x: 0, z: zc0, w: W, d: zc1 - zc0, y: -1.1 }, { color: paleta.agua, orilla: paleta.muroCanal, bordes: [zc0, zc1], ancho: 2.2 });   // reflejos del canal
+      var mojado = [{ x: 0, z: 0, w: W, d: zc0 - 2, y: 0.21 }, { x: 0, z: CY + T / 2, w: W, d: H - CY - T / 2, y: 0.21 }];        // calles y vereda del canal (el agua queda fuera)
+      L.caja(0, -3.5, zc0 - 2, W, 3.9, 2, paleta.muroCanal, 0.6); L.caja(0, -3.5, CY + T / 2 - 4, W, 3.7, 4, paleta.muroCanal, 0.6);
       mundo.VX.forEach(function (x) {
         L.caja(x - T / 2 - 4, 0, CY - T / 2, T + 8, 0.7, T, paleta.puente, 0.6);
         L.caja(x - T / 2 - 4, 0.7, CY - T / 2, 1.6, 3.2, T, paleta.puente, 0.5); L.caja(x + T / 2 + 2.4, 0.7, CY - T / 2, 1.6, 3.2, T, paleta.puente, 0.5);
@@ -62,6 +68,7 @@
       for (var by = 0; by < mundo.HY.length - 1; by++) for (var bx = 0; bx < mundo.VX.length - 1; bx++) {
         var x0 = mundo.VX[bx] + T / 2, z0 = mundo.HY[by] + T / 2, x1 = mundo.VX[bx + 1] - T / 2, z1 = mundo.HY[by + 1] - T / 2;
         var tipo = (mundo.PLAZA.x >= x0 - 1 && mundo.PLAZA.x <= x1 && mundo.PLAZA.y >= z0 - 1 && mundo.PLAZA.y <= z1) ? "plaza" : (mundo.CALLE.x >= x0 - 1 && mundo.CALLE.x <= x1 && mundo.CALLE.y >= z0 - 1 && mundo.CALLE.y <= z1) ? "callejon" : "";
+        mojado.push({ x: x0, z: z0, w: x1 - x0, d: z1 - z0, y: VEREDA });
         L.caja(x0, 0, z0, x1 - x0, VEREDA, z1 - z0, tipo === "plaza" ? paleta.plaza : tipo === "callejon" ? paleta.callejon : paleta.vereda, 0.5);
       }
       // edificios: muros, techo, ventanas, puerta, chimeneas
@@ -99,6 +106,7 @@
       var ciudad = L.malla(matCiudad), casco = L.casco(matCasco), vent = V.malla(matVentanas), far = F.malla(matFaroles), farC = F.casco(matCasco);
       ciudad.castShadow = ciudad.receiveShadow = true; vent.receiveShadow = true; far.castShadow = true;
       escena.add(ciudad, casco, vent, far, farC);
+      K.mojado(mojado);   // suelo mojado: calles y veredas
       K.copas(copas, { base: paleta.copa, tronco: paleta.tronco, fuerza: paleta.estacion == null ? 1 : paleta.estacion });   // copas según la estación
     })();
 

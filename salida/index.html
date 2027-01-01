@@ -5811,8 +5811,9 @@ void main() {
  *  Neblina: la de la estación (invierno), más fuerte a primera hora, y algo
  *  más con lluvia.
  *
- *  Panel de prueba: `Clima.forzar = "lluvia"` o `"seco"` pisa la tirada;
- *  `null` vuelve al clima del reloj.
+ *  Panel de prueba: `Clima.poner("lluvia" | "seco" | null, t)` pisa la tirada
+ *  desde el instante t en adelante (antes de t queda el clima del reloj, así
+ *  la humedad del suelo sube y baja de a poco). `Clima.forzar` pisa siempre.
  * ========================================================= */
 (function (raiz) {
   var M = raiz.Mundo = raiz.Mundo || {};
@@ -5841,14 +5842,88 @@ void main() {
     });
     var fondo = hoy.fondo + (man.fondo - hoy.fondo) * suave(0, 1, frac);
     var nubosidad = Math.max(nubes, fondo);
-    if (Clima.forzar === "lluvia") { lluvia = 0.8; nubosidad = 0.95; }
-    else if (Clima.forzar === "seco") { lluvia = 0; nubosidad = Math.min(nubosidad, 0.1); }
+    var fz = modoEn(foto.t);
+    if (fz === "lluvia") { lluvia = 0.8; nubosidad = 0.95; }
+    else if (fz === "seco") { lluvia = 0; nubosidad = Math.min(nubosidad, 0.1); }
     var manana = Math.exp(-Math.pow((foto.hora - 7) / 2.2, 2));
     var niebla = Math.min(1, est.niebla * (0.25 + 0.75 * manana) + 0.35 * lluvia);
     return { lluvia: lluvia, nubosidad: nubosidad, niebla: niebla, viento: 0.2 + 0.6 * lluvia, estacion: est };
   }
 
-  var Clima = M.Clima = { calcular: calcular, tirada: tirada, forzar: null };
+  // Qué forzó el panel en el instante t: el último tramo que empezó antes de t (o `forzar`, que rige siempre).
+  function modoEn(t) {
+    if (Clima.forzar != null) return Clima.forzar;
+    var m = null; for (var i = 0; i < Clima.tramos.length; i++) if (Clima.tramos[i].desde <= t) m = Clima.tramos[i].modo; return m;
+  }
+  /** El panel: desde el instante t, el clima es modo ("lluvia" | "seco" | null = el del reloj). */
+  function poner(modo, t) {
+    Clima.tramos = Clima.tramos.filter(function (x) { return x.desde < t; }); Clima.tramos.push({ desde: t, modo: modo });
+    Clima.cambio = (Clima.cambio || 0) + 1;
+  }
+
+  var Clima = M.Clima = { calcular: calcular, tirada: tirada, forzar: null, tramos: [], poner: poner, modoEn: modoEn };
+})(typeof window !== "undefined" ? window : globalThis);
+
+/* ── mundo/humedad.js ── */
+/* =========================================================
+ *  Salida · Mundo — Humedad del suelo
+ *
+ *  Número de 0 (seco) a 1 (empapado). Sube con la lluvia y baja sola:
+ *  se seca más rápido con sol alto y en verano, y más lento con nubes,
+ *  neblina o de noche.
+ *
+ *  Sigue siendo una función pura del reloj: para saber la humedad en el
+ *  instante t se "repasa" el clima de las últimas 96 horas de juego en pasos
+ *  de media hora, empezando seco, y se suma la lluvia y se resta el secado.
+ *  El clima de cada media hora se guarda, así avanzar el reloj cuesta poco.
+ *  Como el clima de cada hora es siempre el mismo (clima.js), la humedad de
+ *  una fecha también lo es, aunque se salte hacia adelante o hacia atrás.
+ *
+ *  Salida:
+ *   humedad  0..1  cuánto se oscurece el suelo y cuánto refleja
+ *   charcos  0..1  tamaño de los charcos (aparecen con el suelo bien mojado, sobre 0,3,
+ *                  y se achican a medida que se seca)
+ *   lluvia   0..1  la lluvia de ahora (para las ondas en charcos y agua)
+ * ========================================================= */
+(function (raiz) {
+  var M = raiz.Mundo = raiz.Mundo || {};
+  var VENTANA = 96, PASO = 0.5;   // horas
+
+  // Cuánto se seca por hora con este sol y este clima.
+  function secado(alturaSol, clima) {
+    var sol = Math.max(0, Math.sin(alturaSol * Math.PI / 180)), v = clima.estacion.pesos.verano, inv = clima.estacion.pesos.invierno;
+    var k = 0.02 + 0.16 * sol * (1 + 0.9 * v - 0.35 * inv);       // el sol y el verano secan; el invierno, menos
+    return k * (1 - 0.6 * clima.nubosidad) * (1 - 0.5 * clima.niebla);
+  }
+
+  /** t: segundos de juego; cfg: Mundo.CONFIG. */
+  var memo = [];   // las últimas respuestas (varias vistas piden el mismo instante)
+  function calcular(t, cfg) {
+    cfg = cfg || M.CONFIG;
+    var v = M.Clima.cambio || 0;
+    for (var i = 0; i < memo.length; i++) if (memo[i].t === t && memo[i].v === v && memo[i].cfg === cfg) return memo[i].r;
+    var r = repasar(t, cfg); memo.unshift({ t: t, v: v, cfg: cfg, r: r }); if (memo.length > 4) memo.pop();
+    return r;
+  }
+  // El clima de cada media hora "de calendario" (08:00, 08:30…) se guarda: al avanzar un minuto
+  // solo falta calcular la media hora nueva, no las 192 de la ventana.
+  var tramos = new Map(), tramosV = -1, tramosCfg = null;
+  function tramo(n, cfg) {
+    var v = M.Clima.cambio || 0; if (v !== tramosV || cfg !== tramosCfg || tramos.size > 2000) { tramos.clear(); tramosV = v; tramosCfg = cfg; }
+    var x = tramos.get(n); if (x) return x;
+    var f = M.calcular(n * PASO * 3600, cfg), ps = M.Sol.posicion(f, cfg.latitud, cfg.diasPorAnio), c = M.Clima.calcular(f, cfg);
+    x = { lluvia: c.lluvia, secado: c.lluvia > 0.05 ? 0 : secado(ps.altura, c), niebla: c.niebla }; tramos.set(n, x); return x;
+  }
+  function repasar(t, cfg) {
+    var n1 = Math.floor(t / (PASO * 3600)), frac = t / (PASO * 3600) - n1, h = 0, x;
+    function paso(x, dt) { h += dt * (0.9 * x.lluvia - x.secado); h = Math.max(0.12 * x.niebla, Math.min(1, h)); }   // con neblina el suelo queda húmedo (rocío)
+    for (var n = n1 - VENTANA / PASO; n < n1; n++) paso(tramo(n, cfg), PASO);
+    x = tramo(n1, cfg); paso(x, PASO * frac);                              // la fracción de la media hora actual
+    var ahora = M.Clima.calcular(M.calcular(t, cfg), cfg);
+    return { humedad: h, charcos: Math.pow(Math.max(0, (h - 0.3) / 0.7), 1.3), lluvia: ahora.lluvia };   // los charcos se achican antes que el resto del suelo
+  }
+
+  M.Humedad = { calcular: calcular, secado: secado };
 })(typeof window !== "undefined" ? window : globalThis);
 
 /* ── mundo/kit3d.js ── */
@@ -6130,6 +6205,103 @@ void main() {
       copasLista.push(C); return C;
     }
 
+    // ── Suelo mojado y agua (humedad.js) ──
+    //  Una capa transparente apenas encima del suelo. Su shader calcula, en cada punto:
+    //   · reflejo del cielo: el rayo de la cámara "rebota" en el suelo (reflect) y toma el color del cielo
+    //     hacia donde sale; cuanto más rasante se mira, más refleja (efecto Fresnel).
+    //   · franja del sol (o de la luna): brilla donde el rebote apunta al astro. En suelo áspero la franja es
+    //     ancha y se estira hacia la cámara; con el astro bajo es más larga e intensa; en el charco es nítida.
+    //   · charcos: manchas de "ruido" (valores suaves al azar, fijos en el mundo) que aparecen con el suelo
+    //     empapado y se achican al secarse; son espejos casi perfectos.
+    //   · ondas: la normal (hacia dónde "mira" la superficie) se mueve un poco con el tiempo; con lluvia
+    //     aparecen anillos. El agua (canal, mar, fuente) usa lo mismo, siempre, más la silueta de la orilla.
+    //  La capa usa alfa premultiplicado: oscurece lo de abajo (alfa) y le SUMA el brillo (color).
+    var Uagua = {
+      uCenit: { value: new THREE.Color() }, uHorizonte: { value: new THREE.Color() }, uHorizonteSol: { value: new THREE.Color() },
+      uSolDir: { value: new THREE.Vector3(0, 1, 0) }, uSolCol: { value: new THREE.Color() }, uSolF: { value: 0 },
+      uLunaDir: { value: new THREE.Vector3(0, -1, 0) }, uLunaCol: { value: new THREE.Color("#C8D4FF") }, uLunaF: { value: 0 },
+      uHum: { value: 0 }, uCharcos: { value: 0 }, uLluvia: { value: 0 }, uT: { value: 0 },
+      uFogCol: { value: new THREE.Color() }, uFogNear: { value: 380 }, uFogFar: { value: 1900 }
+    };
+    var GLSL_AGUA = [
+      "uniform vec3 uCenit, uHorizonte, uHorizonteSol, uSolDir, uSolCol, uLunaDir, uLunaCol, uFogCol;",
+      "uniform float uSolF, uLunaF, uHum, uCharcos, uLluvia, uT, uFogNear, uFogFar;",
+      "varying vec3 vW;",
+      "vec3 aS(vec3 c){ return pow(max(c, 0.0), vec3(1.0 / 2.2)); }",        // a color de pantalla ANTES de mezclar (con alfa premultiplicado no se puede después)
+      "float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }",
+      "float ruido(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);",
+      "  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }",
+      "vec3 cielo(vec3 R){ vec2 rh = normalize(R.xz + 1e-5), sh = normalize(uSolDir.xz + 1e-5);",
+      "  vec3 hz = mix(uHorizonte, uHorizonteSol, pow(dot(rh, sh) * 0.5 + 0.5, 2.2));",
+      "  return aS(mix(hz, uCenit, pow(clamp(R.y, 0.0, 1.0), 0.6))); }",
+      "float franja(vec3 R, vec3 D, float ancho, float largo){",             // brillo del astro D reflejado en la dirección R
+      "  if (D.y < -0.02) return 0.0;",
+      "  float daz = acos(clamp(dot(normalize(R.xz + 1e-5), normalize(D.xz + 1e-5)), -1.0, 1.0));",
+      "  float del = asin(clamp(R.y, -1.0, 1.0)) - asin(clamp(D.y, -1.0, 1.0));",
+      "  return exp(-daz * daz / (ancho * ancho) - del * del / (largo * largo)); }",
+      "vec3 normalOndas(float amp){",
+      "  vec2 q = vW.xz * 0.35; vec3 N = vec3((ruido(q + uT * 0.6) - 0.5) * amp, 1.0, (ruido(q.yx * 1.3 - uT * 0.5) - 0.5) * amp);",
+      "  if (uLluvia > 0.02) {",                                              // anillos de las gotas
+      "    vec2 c = floor(vW.xz * 0.5), f = fract(vW.xz * 0.5) - 0.5; float ph = fract(uT * 0.9 + hash(c)), r = length(f);",
+      "    float anillo = sin((r - ph * 0.5) * 60.0) * exp(-abs(r - ph * 0.5) * 25.0) * (1.0 - ph) * step(hash(c + 7.0), uLluvia);",
+      "    N.xz += f / (r + 1e-3) * anillo * 0.18; }",
+      "  return normalize(N); }",
+      "float niebla(){ return smoothstep(uFogNear, uFogFar, distance(cameraPosition, vW)); }"
+    ].join("\n");
+    var VERT_AGUA = "varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }";
+    var matMojado = new THREE.ShaderMaterial({ uniforms: Uagua, transparent: true, depthWrite: false, premultipliedAlpha: true, fog: false,
+      vertexShader: VERT_AGUA,
+      fragmentShader: GLSL_AGUA + [
+        "void main(){",
+        "  vec3 V = normalize(cameraPosition - vW);",
+        "  float nz = ruido(vW.xz * 0.045) * 0.65 + ruido(vW.xz * 0.13 + 3.1) * 0.35;",
+        "  float lim = 1.0 - uCharcos * 0.27, charco = uCharcos > 0.01 ? smoothstep(lim, lim + 0.03, nz) : 0.0;",
+        "  vec3 N = normalOndas(mix(0.03, 0.06, charco)); if (charco < 0.5) N = normalize(mix(vec3(0.0, 1.0, 0.0), N, 0.4));",
+        "  float fres = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 5.0);",
+        "  vec3 R = reflect(-V, N), refl = cielo(R);",
+        "  float bajo = 1.0 - clamp(uSolDir.y * 1.6, 0.0, 1.0);",            // sol bajo: franja más larga e intensa
+        "  float ancho = mix(0.2, 0.05, charco), largo = mix(0.12, 0.06, charco) + 0.5 * bajo * bajo;",
+        "  vec3 brillo = aS(uSolCol) * uSolF * (0.5 + 1.5 * bajo) * franja(R, uSolDir, ancho, largo) + aS(uLunaCol) * uLunaF * franja(R, uLunaDir, ancho * 0.8, largo * 0.7);",
+        "  float a = mix(uHum * (0.42 + 0.1 * fres), 0.85, charco);",         // cuánto tapa (oscurece) lo de abajo
+        "  vec3 col = mix(refl * uHum * (0.03 + 0.18 * fres), refl * (0.22 + 0.5 * fres), charco) + brillo * mix(0.5 * uHum, 1.0, charco);",   // el charco: espejo algo oscuro (agua sobre adoquín)
+        "  float f = niebla(); gl_FragColor = vec4(col * (1.0 - f), a * (1.0 - f));",
+        "}"].join("\n")
+    });
+    var capasMojadas = [];
+    // Capa de suelo mojado sobre rectángulos del suelo: [{ x, z, w, d, y }] (y = altura de la superficie)
+    function crearMojado(rects) {
+      var gs = rects.map(function (r) { var g = new THREE.PlaneGeometry(r.w, r.d); g.rotateX(-Math.PI / 2); g.translate(r.x + r.w / 2, r.y + 0.06, r.z + r.d / 2); return g; });
+      if (!gs.length) return null;
+      var m = new THREE.Mesh(THREE.mergeGeometries(gs), matMojado); m.renderOrder = 2; m.visible = false; escena.add(m); capasMojadas.push(m); return m;
+    }
+    // Agua: rectángulo { x, z, w, d, y } o círculo { cx, cz, r, y }. op: { color, orilla (color del borde), ancho (de la silueta), bordes: [z0, z1] | null }
+    function crearAgua(forma, op2) {
+      op2 = op2 || {};
+      var u = Object.assign({}, Uagua, { uAguaCol: { value: new THREE.Color(op2.color || "#3F7FA6") }, uOrilla: { value: new THREE.Color(op2.orilla || "#4A4238") },
+        uBorde: { value: forma.r ? { x: forma.cx, y: forma.cz, z: forma.r, w: 1 } : { x: op2.bordes ? op2.bordes[0] : -1e6, y: op2.bordes ? op2.bordes[1] : 1e6, z: 0, w: 0 } },   // vec4 (sin Vector4 en la librería)
+        uSil: { value: op2.ancho || 2.5 } });
+      var m = new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, premultipliedAlpha: true, fog: false, vertexShader: VERT_AGUA,
+        fragmentShader: GLSL_AGUA + [
+          "uniform vec3 uAguaCol, uOrilla; uniform vec4 uBorde; uniform float uSil;",
+          "void main(){",
+          "  vec3 V = normalize(cameraPosition - vW), N = normalOndas(0.08 + 0.12 * uLluvia);",
+          "  float fres = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 5.0);",
+          "  vec3 R = reflect(-V, N), refl = cielo(R);",
+          "  float bajo = 1.0 - clamp(uSolDir.y * 1.6, 0.0, 1.0);",
+          "  vec3 brillo = aS(uSolCol) * uSolF * (0.6 + 1.6 * bajo) * franja(R, uSolDir, 0.07, 0.08 + 0.45 * bajo * bajo) + aS(uLunaCol) * uLunaF * franja(R, uLunaDir, 0.06, 0.1);",
+          "  float dB = uBorde.w > 0.5 ? uBorde.z - distance(vW.xz, uBorde.xy) : min(vW.z - uBorde.x, uBorde.y - vW.z);",   // distancia a la orilla
+          "  float sil = 1.0 - smoothstep(0.0, uSil, dB + (ruido(vec2(vW.x * 0.6 + uT * 0.8, vW.z * 0.6)) - 0.5) * uSil * 0.8);",   // reflejo ondulado del muro
+          "  vec3 col = mix(aS(uAguaCol) * 0.6, refl, 0.3 + 0.6 * fres);",
+          "  col = mix(col, aS(uOrilla) * 0.5, sil * 0.85);",
+          "  float a = 0.9, f = niebla(); col = mix(col * a + brillo * (1.0 - sil), aS(uFogCol) * a, f);",
+          "  gl_FragColor = vec4(col, a);",
+          "}"].join("\n") });
+      var g = forma.r ? new THREE.CircleGeometry(forma.r, 28) : new THREE.PlaneGeometry(forma.w, forma.d);
+      g.rotateX(-Math.PI / 2); g.translate(forma.r ? forma.cx : forma.x + forma.w / 2, forma.y + 0.04, forma.r ? forma.cz : forma.z + forma.d / 2);
+      var mesh = new THREE.Mesh(g, m); mesh.renderOrder = 2; escena.add(mesh); return mesh;
+    }
+    var humedadActual = null;
+
     var niebla = op.niebla || [380, 1900];
     escena.fog = new THREE.Fog(0xCFE3F2, niebla[0], niebla[1]);    // perspectiva atmosférica: lo lejano se aclara hacia el horizonte
     var cielo = new THREE.HemisphereLight(0xCFE3F2, 0x6A5E52, 1.0); escena.add(cielo);
@@ -6275,6 +6447,16 @@ void main() {
           var nubes = Cl ? Cl.nubosidad : 0, osc = M.Estrellas.oscuridadConLuna(I.oscuridad, L) * (1 - nubes);   // las nubes tapan las estrellas
           luna.material.opacity *= 1 - 0.9 * nubes; estrellasCielo.material.uniforms.uOsc.value = osc; estrellasCielo.visible = osc > 0.05;
         }
+        // suelo mojado y agua: el mismo cielo, la misma luz y el mismo astro que la escena
+        var Hm = humedadActual = Cl && M.Humedad ? M.Humedad.calcular(foto.t, CF) : { humedad: 0, charcos: 0, lluvia: 0 }, nubA = Cl ? Cl.nubosidad : 0;
+        Uagua.uCenit.value.copy(cieloReal.cenit); Uagua.uHorizonte.value.copy(cieloReal.horizonte); Uagua.uHorizonteSol.value.copy(cieloReal.horizonteSol);
+        Uagua.uSolDir.value.copy(haciaSol); Uagua.uSolCol.value.set(I.luz);
+        Uagua.uSolF.value = alt > -1 ? Math.min(1.3, I.intensidad) * (1 - 0.85 * nubA) : 0;          // se apaga con el sol: al atardecer pierde fuerza
+        Uagua.uLunaF.value = L && L.altura > 0 ? 0.9 * L.fraccion * I.oscuridad * (1 - 0.85 * nubA) : 0;   // de noche, la luna según su fase
+        if (L) Uagua.uLunaDir.value.set(L.hacia.este, L.hacia.arriba, L.hacia.sur).normalize();
+        Uagua.uHum.value = Hm.humedad; Uagua.uCharcos.value = Hm.charcos; Uagua.uLluvia.value = Hm.lluvia;
+        Uagua.uFogNear.value = escena.fog.near; Uagua.uFogFar.value = escena.fog.far;
+        capasMojadas.forEach(function (m) { m.visible = Hm.humedad > 0.01; });
         nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
         mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
         discoSol.visible = I.discoVisible; discoSol.material.color.set(I.discoColor); discoSol.scale.setScalar(420 * I.discoTam);
@@ -6309,6 +6491,7 @@ void main() {
         estrellasCielo.position.copy(camara.position); estrellasCielo.material.uniforms.uT.value = ahora;
         lluvia3D.material.uniforms.uT.value = ahora; lluvia3D.material.uniforms.uCam.value.copy(camara.position);
         copasLista.forEach(function (c) { c.hojas.material.uniforms.uT.value = ahora; });
+        Uagua.uT.value = ahora;
         discoSol.position.copy(camara.position).addScaledVector(haciaSol, 2400);
         // hacia dónde mira la cámara respecto del sol: la niebla toma el color del horizonte de ESE lado
         adelante.set(cam.mira[0] - cam.pos[0], 0, cam.mira[2] - cam.pos[2]);
@@ -6322,6 +6505,7 @@ void main() {
           matCielo.uniforms.cenit.value.copy(tmpA); matCielo.uniforms.horizonte.value.copy(tmpB); matCielo.uniforms.horizonteSol.value.copy(tmpC);
           escena.fog.color.copy(tmpB).lerp(tmpC, Math.pow(lado, 2.2));
         } else escena.fog.color.copy(cieloReal.horizonte).lerp(cieloReal.horizonteSol, Math.pow(lado, 2.2));
+        Uagua.uFogCol.value.copy(escena.fog.color);
         // la sombra sigue a lo que se mira: cubre ~340 unidades alrededor
         var fx = cam.mira[0], fz = cam.mira[2];
         sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaLuz.x * 700, haciaLuz.y * 700, fz + haciaLuz.z * 700);
@@ -6347,7 +6531,7 @@ void main() {
       sombra: function () { return sombraActual; },
       luna: function () { return lunaActual; },
       estacion: function () { return estacionActual; }, clima: function () { return climaActual; },
-      copas: crearCopas,
+      copas: crearCopas, mojado: crearMojado, agua: crearAgua, humedad: function () { return humedadActual; },
       sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
     };
     return K;
@@ -6407,12 +6591,18 @@ void main() {
     // ── La ciudad (estática: se arma una vez) ──
     (function construirCiudad() {
       var L = new Lote(), V = new Lote(), F = new Lote();
-      L.caja(-400, -4, -400, W + 800, 4, H + 800, paleta.suelo);
+      // El canal ocupa la mitad sur de su fila; la mitad norte es vereda (por ahí caminan los vecinos y el jugador, como en 2D)
+      var zc0 = CY + 8, zc1 = CY + T / 2 - 4;   // el suelo se corta donde va el agua (antes la tapaba)
+      L.caja(-400, -4, -400, W + 800, 4, zc0 + 400, paleta.suelo); L.caja(-400, -4, zc1, W + 800, 4, H + 400 - zc1, paleta.suelo);
+      L.caja(-400, -4, zc0, 400, 4, zc1 - zc0, paleta.suelo); L.caja(W, -4, zc0, 400, 4, zc1 - zc0, paleta.suelo);   // fuera de la ciudad el canal no sigue
       mundo.VX.forEach(function (x) { L.caja(x - T / 2, 0, 0, T, 0.2, H, paleta.calle); });
       mundo.HY.forEach(function (y) { if (Math.abs(y - CY) > 1) L.caja(0, 0, y - T / 2, W, 0.21, T, paleta.calle); });
       // canal con muros de piedra y puentes
-      L.caja(0, -3.5, CY - T / 2 + 4, W, 2.4, T - 8, paleta.agua);
-      L.caja(0, -3.5, CY - T / 2, W, 3.7, 4, paleta.muroCanal, 0.6); L.caja(0, -3.5, CY + T / 2 - 4, W, 3.7, 4, paleta.muroCanal, 0.6);
+      L.caja(0, 0, CY - T / 2, W, 0.21, zc0 - 2 - (CY - T / 2), paleta.calle);   // la vereda del canal
+      L.caja(0, -3.5, zc0, W, 2.4, zc1 - zc0, paleta.agua);
+      K.agua({ x: 0, z: zc0, w: W, d: zc1 - zc0, y: -1.1 }, { color: paleta.agua, orilla: paleta.muroCanal, bordes: [zc0, zc1], ancho: 2.2 });   // reflejos del canal
+      var mojado = [{ x: 0, z: 0, w: W, d: zc0 - 2, y: 0.21 }, { x: 0, z: CY + T / 2, w: W, d: H - CY - T / 2, y: 0.21 }];        // calles y vereda del canal (el agua queda fuera)
+      L.caja(0, -3.5, zc0 - 2, W, 3.9, 2, paleta.muroCanal, 0.6); L.caja(0, -3.5, CY + T / 2 - 4, W, 3.7, 4, paleta.muroCanal, 0.6);
       mundo.VX.forEach(function (x) {
         L.caja(x - T / 2 - 4, 0, CY - T / 2, T + 8, 0.7, T, paleta.puente, 0.6);
         L.caja(x - T / 2 - 4, 0.7, CY - T / 2, 1.6, 3.2, T, paleta.puente, 0.5); L.caja(x + T / 2 + 2.4, 0.7, CY - T / 2, 1.6, 3.2, T, paleta.puente, 0.5);
@@ -6421,6 +6611,7 @@ void main() {
       for (var by = 0; by < mundo.HY.length - 1; by++) for (var bx = 0; bx < mundo.VX.length - 1; bx++) {
         var x0 = mundo.VX[bx] + T / 2, z0 = mundo.HY[by] + T / 2, x1 = mundo.VX[bx + 1] - T / 2, z1 = mundo.HY[by + 1] - T / 2;
         var tipo = (mundo.PLAZA.x >= x0 - 1 && mundo.PLAZA.x <= x1 && mundo.PLAZA.y >= z0 - 1 && mundo.PLAZA.y <= z1) ? "plaza" : (mundo.CALLE.x >= x0 - 1 && mundo.CALLE.x <= x1 && mundo.CALLE.y >= z0 - 1 && mundo.CALLE.y <= z1) ? "callejon" : "";
+        mojado.push({ x: x0, z: z0, w: x1 - x0, d: z1 - z0, y: VEREDA });
         L.caja(x0, 0, z0, x1 - x0, VEREDA, z1 - z0, tipo === "plaza" ? paleta.plaza : tipo === "callejon" ? paleta.callejon : paleta.vereda, 0.5);
       }
       // edificios: muros, techo, ventanas, puerta, chimeneas
@@ -6458,6 +6649,7 @@ void main() {
       var ciudad = L.malla(matCiudad), casco = L.casco(matCasco), vent = V.malla(matVentanas), far = F.malla(matFaroles), farC = F.casco(matCasco);
       ciudad.castShadow = ciudad.receiveShadow = true; vent.receiveShadow = true; far.castShadow = true;
       escena.add(ciudad, casco, vent, far, farC);
+      K.mojado(mojado);   // suelo mojado: calles y veredas
       K.copas(copas, { base: paleta.copa, tronco: paleta.tronco, fuerza: paleta.estacion == null ? 1 : paleta.estacion });   // copas según la estación
     })();
 
@@ -6577,11 +6769,12 @@ void main() {
   // =========================================================
   function libre(THREE, d) {
     var K = M.Kit3D.crear(THREE, PALETA, { niebla: [170, 720] });
-    var L = new K.Lote(), B = new K.Lote(), Bt = new K.Lote(), r = azar(2121), RWs = d.RW * S, n = d.REG.length, x;
+    var L = new K.Lote(), B = new K.Lote(), Bt = new K.Lote(), r = azar(2121), RWs = d.RW * S, n = d.REG.length, x, mojados = [];
     d.REG.forEach(function (R, i) {
       var x0 = i * RWs, x1 = x0 + RWs, e0 = i === 0 ? -300 : 0, e1 = i === n - 1 ? 300 : 0;
       L.caja(x0 + e0, -2, -420, RWs - e0 + e1, 2, 840, R.ground);
       L.caja(x0 + e0, 0, -8.5, RWs - e0 + e1, 0.12, 17, mezcla(THREE, R.ground, "#FFF6E0", 0.25));   // el sendero
+      mojados.push(R.kind === "puerto" ? { x: x0, z: -12, w: RWs, d: 432, y: 0.12 } : { x: x0 + e0, z: -420, w: RWs - e0 + e1, d: 840, y: 0.12 });   // suelo que se moja
       var z, k;
       if (R.kind === "oro" || R.kind === "rojo") {
         var tc = R.kind === "oro" ? "#7A4A2A" : "#5A1E2A", bc = R.kind === "oro" ? "#D9A520" : "#A8283E";
@@ -6594,6 +6787,7 @@ void main() {
         for (x = x0 + 14; x < x1; x += 30) roca(THREE, L, x, 14 + r() * 20, 1.4 + r(), "#C9A060");
       } else if (R.kind === "puerto") {
         L.caja(x0, -1.2, -420, RWs, 1.5, 408, "#3E7FB0");                       // el mar, al norte
+        K.agua({ x: x0, z: -420, w: RWs, d: 408, y: 0.3 }, { color: "#3E7FB0", orilla: "#5A3E26", bordes: [-1e6, -12.4], ancho: 3.5 });   // con reflejos y la silueta del muelle
         for (x = x0 + 2; x < x1; x += 6) L.cilindro(x, -1, -12.4, 0.35, 0.35, 2.4, "#6B4423", true, 6);
         L.caja(x0, 1.0, -12.9, RWs, 0.4, 1.0, "#8A6A42");
         for (x = x0 + 20; x < x1; x += 50) {                                     // barcos que se mecen
@@ -6621,6 +6815,7 @@ void main() {
         }
       }
     });
+    K.mojado(mojados);
     // Puntos 1 y 2: pedestal con una luz; punto 3: el arco de las Ruinas (y su portal)
     var luces = [];
     d.puntos.forEach(function (pt, i) {
@@ -6790,6 +6985,7 @@ void main() {
       if (m.fountain) {
         var fx = (m.x + 60) * S, fz = (m.y + 60) * S;
         L.cilindro(fx, 0, fz, 6, 6.2, 1.6, "#B9B6B0", true, 22); L.cilindro(fx, 1.4, fz, 5.3, 5.3, 0.3, "#7FB7D8", false, 22);
+        K.agua({ cx: fx, cz: fz, r: 5.3, y: 1.7 }, { color: "#5F9FC8", orilla: "#B9B6B0", ancho: 1.2 });   // el agua de la fuente refleja
         L.cilindro(fx, 1.6, fz, 0.9, 1.2, 4.2, "#B9B6B0", true, 10); L.cilindro(fx, 5.8, fz, 2.2, 1.2, 0.8, "#B9B6B0", true, 12);
         return;
       }
@@ -6879,7 +7075,8 @@ void main() {
   function climaTxt(f, cfg) {
     var c = M.Clima.calcular(f, cfg), e = c.estacion, p = e.pesos, pc = function (x) { return Math.round(x * 100) + "%"; };
     return "Estación: " + e.nombre + " (verano " + pc(p.verano) + " · otoño " + pc(p.otono) + " · invierno " + pc(p.invierno) + " · primavera " + pc(p.primavera) + ")\n" +
-      "Clima: nubes " + pc(c.nubosidad) + " · lluvia " + pc(c.lluvia) + " · neblina " + pc(c.niebla) + "\n";
+      "Clima: nubes " + pc(c.nubosidad) + " · lluvia " + pc(c.lluvia) + " · neblina " + pc(c.niebla) + "\n" +
+      (M.Humedad ? (function (hm) { return "Suelo: humedad " + pc(hm.humedad) + " · charcos " + pc(hm.charcos) + "\n"; })(M.Humedad.calcular(f.t, cfg)) : "");
   }
   class PanelPrueba {
     /**
@@ -6934,8 +7131,9 @@ void main() {
       $("mpVel").addEventListener("click", function (e) { var b = e.target.closest("button[data-v]"); if (!b) return; self.velocidad = +b.getAttribute("data-v"); self._leer(true); });
       $("mpLluvia").addEventListener("click", function () {
         var C = M.Clima; if (!C) return;
-        C.forzar = C.forzar == null ? "lluvia" : C.forzar === "lluvia" ? "seco" : null; C.cambio = (C.cambio || 0) + 1;   // cambio: que la luz se recalcule ya
-        M.prueba.lluviaForzada = C.forzar === "lluvia"; self._leer(true);
+        var t = self.reloj.t, ahora = C.modoEn(t);
+        C.poner(ahora == null ? "lluvia" : ahora === "lluvia" ? "seco" : null, t);   // desde ahora en adelante; poner() avisa que la luz se recalcule ya
+        M.prueba.lluviaForzada = C.modoEn(t) === "lluvia"; self._leer(true);
       });
       // que arrastrar un deslizador no mueva al personaje
       c.addEventListener("keydown", function (e) { e.stopPropagation(); });
@@ -6965,7 +7163,7 @@ void main() {
       $("mpHoraV").textContent = horaTxt(f.minutoDelDia); $("mpDiaV").textContent = f.diaDelAnio + " (" + f.diaDelMes + " de " + f.nombreMes + ")";
       if (document.activeElement !== $("mpFase")) $("mpFase").value = String(Math.floor(f.edadLuna / this.reloj.cfg.mesLunarDias * 8 + 0.5) % 8);
       Array.prototype.forEach.call($("mpVel").children, function (b) { b.setAttribute("aria-pressed", String(+b.getAttribute("data-v") === this.velocidad)); }, this);
-      var fz = M.Clima ? M.Clima.forzar : null;
+      var fz = M.Clima ? M.Clima.modoEn(this.reloj.t) : null;
       $("mpLluvia").textContent = "Clima: " + (fz === "lluvia" ? "lluvia forzada" : fz === "seco" ? "seco forzado" : "automático"); $("mpLluvia").setAttribute("aria-pressed", String(fz != null));
     }
   }
@@ -7822,6 +8020,7 @@ void main() {
     if (!LUZ2.I || Math.abs(RELOJ.t - LUZ2.t) >= Mundo.CONFIG.recalcularCadaMinutos * 60 || LUZ2.climaV !== Mundo.Clima.cambio) {
       var f = RELOJ.foto(), CF = Mundo.CONFIG; LUZ2.t = RELOJ.t; LUZ2.climaV = Mundo.Clima.cambio; LUZ2.St = null; LUZ2.ps = Mundo.Sol.posicion(f, CF.latitud, CF.diasPorAnio);
       LUZ2.C = Mundo.Clima.calcular(f, CF); LUZ2.Es = LUZ2.C.estacion;   // estación y clima del momento (estaciones.js, clima.js)
+      LUZ2.Hm = Mundo.Humedad.calcular(RELOJ.t, CF);                      // humedad del suelo (humedad.js)
       LUZ2.L = Mundo.Luna.posicion(f, CF.latitud, CF.diasPorAnio, LUZ2.ps);
       LUZ2.I = Mundo.Iluminacion.calcular(LUZ2.ps, LUZ2.L, { nubosidad: LUZ2.C.nubosidad, niebla: LUZ2.C.niebla, frio: LUZ2.Es.frio, dureza: LUZ2.Es.dureza });
       LUZ2.osc = Mundo.Estrellas.oscuridadConLuna(LUZ2.I.oscuridad, LUZ2.L) * (1 - LUZ2.C.nubosidad);
@@ -7873,6 +8072,79 @@ void main() {
         c.moveTo(rx + dx, ry); c.lineTo(rx + dx - vx, ry + 17);
       }
       c.stroke();
+  }
+  // ── Suelo mojado y agua en 2D (humedad.js): las mismas ideas que el shader 3D, con el pincel del canvas ──
+  //  Reflejo de un astro: franja vertical bajo el astro, entre él y la cámara (en una viñeta lateral, la cámara
+  //  mira hacia el astro si el astro está en pantalla). Sol bajo → franja larga, angosta e intensa; sol alto → corta y débil.
+  function astroReflejado(mira, hz) {
+    var I = LUZ2.I, ps = LUZ2.ps, L = LUZ2.L, nub = LUZ2.C ? LUZ2.C.nubosidad : 0, p, o = [];
+    if (ps.altura > -1 && (p = aPantalla(Math.max(0, ps.altura), ps.azimut, 1, hz, mira))) {
+      var bajo = 1 - Math.min(1, Math.max(0, Math.sin(ps.altura * Math.PI / 180) * 1.6));
+      o.push({ u: p[0], col: I.luz, f: Math.min(1.3, I.intensidad) * (1 - 0.85 * nub) * (0.5 + 1.5 * bajo), bajo: bajo });
+    }
+    if (L && L.altura > 0 && I.oscuridad > 0.05 && (p = aPantalla(L.altura, L.azimut, 1, hz, mira))) o.push({ u: p[0], col: "#C8D4FF", f: 0.9 * L.fraccion * I.oscuridad * (1 - 0.85 * nub), bajo: 0.8 });
+    return o;   // u: x en pantalla, en fracción del ancho (aPantalla con w = 1)
+  }
+  function franja2D(c, x, y0, largo, ancho, col, a) {
+    if (a < 0.01 || largo < 2) return;
+    c.save(); c.globalCompositeOperation = "lighter"; c.translate(x, y0); c.scale(1, largo / ancho);
+    var g = c.createRadialGradient(0, 0, 0, 0, 0, ancho), rgb = hexRgb(col);
+    g.addColorStop(0, "rgba(" + rgb + "," + Math.min(1, a).toFixed(3) + ")"); g.addColorStop(0.45, "rgba(" + rgb + "," + Math.min(1, a * 0.35).toFixed(3) + ")"); g.addColorStop(1, "rgba(" + rgb + ",0)");
+    c.fillStyle = g; c.fillRect(-ancho, 0, ancho * 2, ancho); c.restore();
+  }
+  //  op: { scr(a) → x en pantalla de una posición del mundo a lo largo de la vista, camA, vw }
+  function suelo2D(c, w, h, gt, op) {
+    luzMundo(); var Hm = LUZ2.Hm, hu = Hm ? Hm.humedad : 0, I = LUZ2.I, mira = VISTA2D ? VISTA2D.mira : 0; if (hu < 0.01) return;
+    var cHz = hexRgb(I.horizonte), cCe = hexRgb(I.cenit);
+    c.fillStyle = "rgba(18,20,28," + (0.42 * hu).toFixed(3) + ")"; c.fillRect(0, gt, w, h - gt);                      // mojado = más oscuro
+    var g = c.createLinearGradient(0, gt, 0, h);                                                                      // y refleja el cielo, más cerca del horizonte (rasante)
+    g.addColorStop(0, "rgba(" + cHz + "," + (0.3 * hu).toFixed(3) + ")"); g.addColorStop(1, "rgba(" + cCe + "," + (0.04 * hu).toFixed(3) + ")");
+    c.fillStyle = g; c.fillRect(0, gt, w, h - gt);
+    var astros = astroReflejado(mira, gt);
+    astros.forEach(function (a) { franja2D(c, a.u * w, gt, (h - gt) * (0.3 + 0.7 * a.bajo), 16 + 40 * (1 - a.bajo), a.col, 0.7 * hu * a.f); });
+    // charcos: fijos en el mundo (se mueven con la cámara), más grandes cerca; se achican al secarse
+    var ch = Hm.charcos; if (ch > 0.02 && op && op.scr) {
+      var paso = 70, j0 = Math.floor((op.camA - op.vw) / paso), j1 = Math.ceil((op.camA + op.vw) / paso), lista = [];
+      for (var j = j0; j <= j1; j++) {
+        var hh = hash32((j * 7919) | 0), r1 = (hh % 1000) / 1000, r2 = ((hh >> 10) % 1000) / 1000;
+        if (r1 > 0.8) continue;
+        var x = op.scr(j * paso + r2 * 40), prof = ((hh >> 20) % 1000) / 1000, y = gt + 14 + prof * (h - gt - 26), esc = 0.5 + 0.8 * (y - gt) / (h - gt);
+        var rx = (22 + r1 * 46) * esc * ch, ry = rx * 0.2; if (rx < 2) continue; lista.push([x, y, rx, ry]);
+      }
+      if (lista.length) {
+        c.save(); c.beginPath(); lista.forEach(function (q) { c.moveTo(q[0] + q[2], q[1]); c.ellipse(q[0], q[1], q[2], q[3], 0, 0, 7); }); c.clip();
+        var gc = c.createLinearGradient(0, gt, 0, h); gc.addColorStop(0, "rgba(" + cHz + ",.85)"); gc.addColorStop(1, "rgba(" + cCe + ",.85)");
+        c.fillStyle = "rgba(20,22,30,.35)"; c.fillRect(0, gt, w, h - gt); c.fillStyle = gc; c.globalAlpha = 0.55; c.fillRect(0, gt, w, h - gt); c.globalAlpha = 1;
+        astros.forEach(function (a) { franja2D(c, a.u * w, gt, (h - gt) * (0.4 + 0.8 * a.bajo), 10 + 22 * (1 - a.bajo), a.col, 0.9 * a.f); });   // en el charco el reflejo es nítido
+        if (Hm.lluvia > 0.02) {   // anillos de las gotas
+          c.strokeStyle = "rgba(230,238,250,.55)"; c.lineWidth = 1;
+          lista.forEach(function (q, i) { for (var k2 = 0; k2 < 2; k2++) { var ph = (G.rt * 0.9 + azar2(i, k2)) % 1, gx = q[0] + (azar2(i, k2 + 3) - 0.5) * q[2] * 1.4; if (azar2(i, k2 + 9) > Hm.lluvia) continue; c.beginPath(); c.ellipse(gx, q[1], 2 + ph * 10, (2 + ph * 10) * 0.25, 0, 0, 7); c.globalAlpha = 1 - ph; c.stroke(); } });
+          c.globalAlpha = 1;
+        }
+        c.restore();
+        c.strokeStyle = "rgba(27,20,16,.18)"; c.lineWidth = 1; c.beginPath(); lista.forEach(function (q) { c.moveTo(q[0] + q[2], q[1]); c.ellipse(q[0], q[1], q[2], q[3], 0, 0, 7); }); c.stroke();
+      }
+    }
+  }
+  // Agua (canal): refleja el cielo, la silueta ondulada de la orilla de enfrente y una franja del sol o de la luna rota por las ondas.
+  function agua2D(c, x, y, ww, hh, gt, w) {
+    luzMundo(); var I = LUZ2.I, mira = VISTA2D ? VISTA2D.mira : 0, lluv = LUZ2.Hm ? LUZ2.Hm.lluvia : 0, t = G.rt;
+    c.save(); c.beginPath(); c.rect(x, y, ww, hh); c.clip();
+    var g = c.createLinearGradient(0, y, 0, y + hh); g.addColorStop(0, "rgba(" + hexRgb(I.horizonte) + ",.55)"); g.addColorStop(1, "rgba(" + hexRgb(I.cenit) + ",.35)");
+    c.fillStyle = g; c.fillRect(x, y, ww, hh);
+    c.fillStyle = "rgba(40,34,28,.4)"; c.beginPath(); c.moveTo(x, y);                                                // la orilla reflejada, ondulada
+    for (var xx = 0; xx <= ww; xx += 12) c.lineTo(x + xx, y + 7 + Math.sin(xx * 0.09 + t * 1.6) * 2.5);
+    c.lineTo(x + ww, y); c.closePath(); c.fill();
+    astroReflejado(mira, gt).forEach(function (a) {                                                                  // franja rota en trazos por las ondas
+      var cx = a.u * w, rgb = hexRgb(a.col); if (cx < x - 60 || cx > x + ww + 60) return;
+      c.globalCompositeOperation = "lighter";
+      for (var yy = y + 4; yy < y + hh; yy += 4) {
+        var k = (yy - y) / hh, an = (6 + 18 * (1 - a.bajo)) * (0.6 + k) * (0.7 + 0.3 * Math.sin(yy * 0.7 + t * 3)), al = a.f * 0.55 * (1 - k * (1 - a.bajo));
+        c.fillStyle = "rgba(" + rgb + "," + Math.max(0, Math.min(1, al)).toFixed(3) + ")"; c.fillRect(cx - an + Math.sin(yy * 0.3 + t * 2) * 3, yy, an * 2, 1.6 + lluv);
+      }
+      c.globalCompositeOperation = "source-over";
+    });
+    c.restore();
   }
   // El sol en el cielo de una viñeta que mira hacia "mira" (grados: N 0, E 90, S 180, O 270).
   // La viñeta abarca ~110° de ancho y ~45° de alto sobre el horizonte (y = hz).
@@ -8397,9 +8669,10 @@ void main() {
     c.strokeStyle = "rgba(27,20,16,.28)"; c.lineWidth = 1;
     for (var gy = gt + 10; gy < h; gy += 12) { var off = ((gy / 12) % 2) * 14; c.beginPath(); c.moveTo(0, gy); c.lineTo(w, gy); c.stroke(); for (var gx = -(((camA * k * sgn) % 28) + 28) % 28 + off; gx < w; gx += 28) { c.beginPath(); c.moveTo(gx, gy); c.lineTo(gx, gy + 12); c.stroke(); } }
     c.fillStyle = "#C2B49C"; c.fillRect(0, gt, w, 8); c.strokeStyle = OUTL; c.lineWidth = 2.4; c.beginPath(); c.moveTo(0, gt); c.lineTo(w, gt); c.moveTo(0, gt + 8); c.lineTo(w, gt + 8); c.stroke();
-    if (canalRow) { var wy = h - 46; c.fillStyle = "#4E8FB0"; c.fillRect(0, wy, w, 46); c.strokeStyle = "rgba(255,255,255,.5)"; c.lineWidth = 2; for (var wl = 0; wl < 3; wl++) { c.beginPath(); for (var xx = 0; xx <= w; xx += 20) c.lineTo(xx, wy + 12 + wl * 11 + Math.sin(xx * 0.05 + G.rt * 2 + wl) * 2); c.stroke(); }
+    suelo2D(c, w, h, gt, { scr: scr, camA: camA, vw: vw });   // suelo mojado, charcos y reflejos
+    if (canalRow) { var wy = h - 46; c.fillStyle = "#4E8FB0"; c.fillRect(0, wy, w, 46); agua2D(c, 0, wy, w, 46, gt, w); c.strokeStyle = "rgba(255,255,255,.5)"; c.lineWidth = 2; for (var wl = 0; wl < 3; wl++) { c.beginPath(); for (var xx = 0; xx <= w; xx += 20) c.lineTo(xx, wy + 12 + wl * 11 + Math.sin(xx * 0.05 + G.rt * 2 + wl) * 2); c.stroke(); }
       c.fillStyle = "#B9B0A0"; c.strokeStyle = OUTL; c.lineWidth = 2.4; c.fillRect(0, wy - 14, w, 10); c.strokeRect(0, wy - 14, w, 10); for (var px = ((-camA * k * sgn) % 40 + 40) % 40; px < w; px += 40) { c.fillRect(px, wy - 30, 8, 18); c.strokeRect(px, wy - 30, 8, 18); } c.fillRect(0, wy - 34, w, 6); c.strokeRect(0, wy - 34, w, 6); }
-    if (!horiz) { var cs = scr(CANAL_Y); if (cs > -80 && cs < w + 80) { c.fillStyle = "#4E8FB0"; c.strokeStyle = OUTL; c.lineWidth = 2.4; c.fillRect(cs - 20 * k, gt + 2, 40 * k, h - gt); c.fillStyle = "#B9B0A0"; c.beginPath(); c.moveTo(cs - 26 * k, gt + 2); c.lineTo(cs + 26 * k, gt + 2); c.lineTo(cs + 26 * k, gt + 16); c.quadraticCurveTo(cs, gt - 6, cs - 26 * k, gt + 16); c.closePath(); c.fill(); c.stroke(); } }
+    if (!horiz) { var cs = scr(CANAL_Y); if (cs > -80 && cs < w + 80) { c.fillStyle = "#4E8FB0"; c.strokeStyle = OUTL; c.lineWidth = 2.4; c.fillRect(cs - 20 * k, gt + 2, 40 * k, h - gt); agua2D(c, cs - 20 * k, gt + 2, 40 * k, h - gt, gt, w); c.fillStyle = "#B9B0A0"; c.beginPath(); c.moveTo(cs - 26 * k, gt + 2); c.lineTo(cs + 26 * k, gt + 2); c.lineTo(cs + 26 * k, gt + 16); c.quadraticCurveTo(cs, gt - 6, cs - 26 * k, gt + 16); c.closePath(); c.fill(); c.stroke(); } }
     (horiz ? VX : HY).forEach(function (v) { var lx = scr(v) - T / 2 * k - 10; if (lx > -40 && lx < w + 40) lamp(c, lx, gt, nk); });
     // personajes (filtrados por entorno: el jugador nunca ve guías)
     function dp(o) { var d = Math.max(-100, Math.min(100, depthOf(o))); return { yf: gt + 8 + (d + 100) / 200 * (h - gt - (canalRow ? 60 : 14)), sc: 0.5 + (d + 100) / 200 * 0.55 }; }
@@ -9245,11 +9518,9 @@ void main() {
     }
     astros2D(c, w, gt, 0);   // la tira se mira desde el sur, hacia el norte
     VISTA2D = { mira: 0, suelo: true };
-    for (ri = r0; ri <= r1; ri++) {
-      R = REG[ri]; a = Math.max(0, sx(ri * RW)); b = Math.min(w, sx((ri + 1) * RW));
-      c.fillStyle = R.ground; c.fillRect(a, gt, b - a, h - gt);
-      scenery(c, R.kind, ri * RW, camX, vw, sx, gt, h, k);
-    }
+    for (ri = r0; ri <= r1; ri++) { R = REG[ri]; a = Math.max(0, sx(ri * RW)); b = Math.min(w, sx((ri + 1) * RW)); c.fillStyle = R.ground; c.fillRect(a, gt, b - a, h - gt); }
+    suelo2D(c, w, h, gt, { scr: sx, camA: camX, vw: vw });   // suelo mojado, charcos y reflejos
+    for (ri = r0; ri <= r1; ri++) scenery(c, REG[ri].kind, ri * RW, camX, vw, sx, gt, h, k);
     c.strokeStyle = OUTL; c.lineWidth = 2.4; c.beginPath(); c.moveTo(0, gt); c.lineTo(w, gt); c.stroke();
     c.lineWidth = 1.4; c.strokeStyle = "rgba(27,20,16,.5)";
     for (var cx = Math.floor((camX - vw) / 90) * 90; cx < camX + vw; cx += 90) { var hh = hash32(cx | 0), x = sx(cx), y = gt + 20 + (hh % 40); c.beginPath(); c.moveTo(x, y); c.lineTo(x + 20 * k, y + 6); c.lineTo(x + 38 * k, y + 1); c.stroke(); }
@@ -10391,7 +10662,7 @@ void main() {
   }
   renderActive();
   requestAnimationFrame(frame);
-  window.__salida = G; window.__reloj = RELOJ; window.__plaza = PLAZA; // para pruebas
+  window.__salida = G; window.__reloj = RELOJ; window.__plaza = PLAZA; window.__canal = { y: CANAL_Y, vx: VX, hy: HY }; // para pruebas
   window.__salidaT = { gobFinale: gobFinale, startRule: startRule, nextCrisis: nextCrisis, resolveCrisis: resolveCrisis, captorDecides: captorDecides, supervisor: supervisor, treason: treason, ndPct: ndPct, ndDom: ndDom };
 })();
 </script>

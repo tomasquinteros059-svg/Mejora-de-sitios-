@@ -86,11 +86,12 @@
   // =========================================================
   function libre(THREE, d) {
     var K = M.Kit3D.crear(THREE, PALETA, { niebla: [170, 720] });
-    var L = new K.Lote(), B = new K.Lote(), Bt = new K.Lote(), r = azar(2121), RWs = d.RW * S, n = d.REG.length, x;
+    var L = new K.Lote(), B = new K.Lote(), Bt = new K.Lote(), r = azar(2121), RWs = d.RW * S, n = d.REG.length, x, mojados = [];
     d.REG.forEach(function (R, i) {
       var x0 = i * RWs, x1 = x0 + RWs, e0 = i === 0 ? -300 : 0, e1 = i === n - 1 ? 300 : 0;
       L.caja(x0 + e0, -2, -420, RWs - e0 + e1, 2, 840, R.ground);
       L.caja(x0 + e0, 0, -8.5, RWs - e0 + e1, 0.12, 17, mezcla(THREE, R.ground, "#FFF6E0", 0.25));   // el sendero
+      mojados.push(R.kind === "puerto" ? { x: x0, z: -12, w: RWs, d: 432, y: 0.12 } : { x: x0 + e0, z: -420, w: RWs - e0 + e1, d: 840, y: 0.12 });   // suelo que se moja
       var z, k;
       if (R.kind === "oro" || R.kind === "rojo") {
         var tc = R.kind === "oro" ? "#7A4A2A" : "#5A1E2A", bc = R.kind === "oro" ? "#D9A520" : "#A8283E";
@@ -103,6 +104,7 @@
         for (x = x0 + 14; x < x1; x += 30) roca(THREE, L, x, 14 + r() * 20, 1.4 + r(), "#C9A060");
       } else if (R.kind === "puerto") {
         L.caja(x0, -1.2, -420, RWs, 1.5, 408, "#3E7FB0");                       // el mar, al norte
+        K.agua({ x: x0, z: -420, w: RWs, d: 408, y: 0.3 }, { color: "#3E7FB0", orilla: "#5A3E26", bordes: [-1e6, -12.4], ancho: 3.5 });   // con reflejos y la silueta del muelle
         for (x = x0 + 2; x < x1; x += 6) L.cilindro(x, -1, -12.4, 0.35, 0.35, 2.4, "#6B4423", true, 6);
         L.caja(x0, 1.0, -12.9, RWs, 0.4, 1.0, "#8A6A42");
         for (x = x0 + 20; x < x1; x += 50) {                                     // barcos que se mecen
@@ -130,6 +132,7 @@
         }
       }
     });
+    K.mojado(mojados);
     // Puntos 1 y 2: pedestal con una luz; punto 3: el arco de las Ruinas (y su portal)
     var luces = [];
     d.puntos.forEach(function (pt, i) {
@@ -299,6 +302,7 @@
       if (m.fountain) {
         var fx = (m.x + 60) * S, fz = (m.y + 60) * S;
         L.cilindro(fx, 0, fz, 6, 6.2, 1.6, "#B9B6B0", true, 22); L.cilindro(fx, 1.4, fz, 5.3, 5.3, 0.3, "#7FB7D8", false, 22);
+        K.agua({ cx: fx, cz: fz, r: 5.3, y: 1.7 }, { color: "#5F9FC8", orilla: "#B9B6B0", ancho: 1.2 });   // el agua de la fuente refleja
         L.cilindro(fx, 1.6, fz, 0.9, 1.2, 4.2, "#B9B6B0", true, 10); L.cilindro(fx, 5.8, fz, 2.2, 1.2, 0.8, "#B9B6B0", true, 12);
         return;
       }

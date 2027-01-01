@@ -276,6 +276,103 @@
       copasLista.push(C); return C;
     }
 
+    // ── Suelo mojado y agua (humedad.js) ──
+    //  Una capa transparente apenas encima del suelo. Su shader calcula, en cada punto:
+    //   · reflejo del cielo: el rayo de la cámara "rebota" en el suelo (reflect) y toma el color del cielo
+    //     hacia donde sale; cuanto más rasante se mira, más refleja (efecto Fresnel).
+    //   · franja del sol (o de la luna): brilla donde el rebote apunta al astro. En suelo áspero la franja es
+    //     ancha y se estira hacia la cámara; con el astro bajo es más larga e intensa; en el charco es nítida.
+    //   · charcos: manchas de "ruido" (valores suaves al azar, fijos en el mundo) que aparecen con el suelo
+    //     empapado y se achican al secarse; son espejos casi perfectos.
+    //   · ondas: la normal (hacia dónde "mira" la superficie) se mueve un poco con el tiempo; con lluvia
+    //     aparecen anillos. El agua (canal, mar, fuente) usa lo mismo, siempre, más la silueta de la orilla.
+    //  La capa usa alfa premultiplicado: oscurece lo de abajo (alfa) y le SUMA el brillo (color).
+    var Uagua = {
+      uCenit: { value: new THREE.Color() }, uHorizonte: { value: new THREE.Color() }, uHorizonteSol: { value: new THREE.Color() },
+      uSolDir: { value: new THREE.Vector3(0, 1, 0) }, uSolCol: { value: new THREE.Color() }, uSolF: { value: 0 },
+      uLunaDir: { value: new THREE.Vector3(0, -1, 0) }, uLunaCol: { value: new THREE.Color("#C8D4FF") }, uLunaF: { value: 0 },
+      uHum: { value: 0 }, uCharcos: { value: 0 }, uLluvia: { value: 0 }, uT: { value: 0 },
+      uFogCol: { value: new THREE.Color() }, uFogNear: { value: 380 }, uFogFar: { value: 1900 }
+    };
+    var GLSL_AGUA = [
+      "uniform vec3 uCenit, uHorizonte, uHorizonteSol, uSolDir, uSolCol, uLunaDir, uLunaCol, uFogCol;",
+      "uniform float uSolF, uLunaF, uHum, uCharcos, uLluvia, uT, uFogNear, uFogFar;",
+      "varying vec3 vW;",
+      "vec3 aS(vec3 c){ return pow(max(c, 0.0), vec3(1.0 / 2.2)); }",        // a color de pantalla ANTES de mezclar (con alfa premultiplicado no se puede después)
+      "float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }",
+      "float ruido(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);",
+      "  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }",
+      "vec3 cielo(vec3 R){ vec2 rh = normalize(R.xz + 1e-5), sh = normalize(uSolDir.xz + 1e-5);",
+      "  vec3 hz = mix(uHorizonte, uHorizonteSol, pow(dot(rh, sh) * 0.5 + 0.5, 2.2));",
+      "  return aS(mix(hz, uCenit, pow(clamp(R.y, 0.0, 1.0), 0.6))); }",
+      "float franja(vec3 R, vec3 D, float ancho, float largo){",             // brillo del astro D reflejado en la dirección R
+      "  if (D.y < -0.02) return 0.0;",
+      "  float daz = acos(clamp(dot(normalize(R.xz + 1e-5), normalize(D.xz + 1e-5)), -1.0, 1.0));",
+      "  float del = asin(clamp(R.y, -1.0, 1.0)) - asin(clamp(D.y, -1.0, 1.0));",
+      "  return exp(-daz * daz / (ancho * ancho) - del * del / (largo * largo)); }",
+      "vec3 normalOndas(float amp){",
+      "  vec2 q = vW.xz * 0.35; vec3 N = vec3((ruido(q + uT * 0.6) - 0.5) * amp, 1.0, (ruido(q.yx * 1.3 - uT * 0.5) - 0.5) * amp);",
+      "  if (uLluvia > 0.02) {",                                              // anillos de las gotas
+      "    vec2 c = floor(vW.xz * 0.5), f = fract(vW.xz * 0.5) - 0.5; float ph = fract(uT * 0.9 + hash(c)), r = length(f);",
+      "    float anillo = sin((r - ph * 0.5) * 60.0) * exp(-abs(r - ph * 0.5) * 25.0) * (1.0 - ph) * step(hash(c + 7.0), uLluvia);",
+      "    N.xz += f / (r + 1e-3) * anillo * 0.18; }",
+      "  return normalize(N); }",
+      "float niebla(){ return smoothstep(uFogNear, uFogFar, distance(cameraPosition, vW)); }"
+    ].join("\n");
+    var VERT_AGUA = "varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }";
+    var matMojado = new THREE.ShaderMaterial({ uniforms: Uagua, transparent: true, depthWrite: false, premultipliedAlpha: true, fog: false,
+      vertexShader: VERT_AGUA,
+      fragmentShader: GLSL_AGUA + [
+        "void main(){",
+        "  vec3 V = normalize(cameraPosition - vW);",
+        "  float nz = ruido(vW.xz * 0.045) * 0.65 + ruido(vW.xz * 0.13 + 3.1) * 0.35;",
+        "  float lim = 1.0 - uCharcos * 0.27, charco = uCharcos > 0.01 ? smoothstep(lim, lim + 0.03, nz) : 0.0;",
+        "  vec3 N = normalOndas(mix(0.03, 0.06, charco)); if (charco < 0.5) N = normalize(mix(vec3(0.0, 1.0, 0.0), N, 0.4));",
+        "  float fres = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 5.0);",
+        "  vec3 R = reflect(-V, N), refl = cielo(R);",
+        "  float bajo = 1.0 - clamp(uSolDir.y * 1.6, 0.0, 1.0);",            // sol bajo: franja más larga e intensa
+        "  float ancho = mix(0.2, 0.05, charco), largo = mix(0.12, 0.06, charco) + 0.5 * bajo * bajo;",
+        "  vec3 brillo = aS(uSolCol) * uSolF * (0.5 + 1.5 * bajo) * franja(R, uSolDir, ancho, largo) + aS(uLunaCol) * uLunaF * franja(R, uLunaDir, ancho * 0.8, largo * 0.7);",
+        "  float a = mix(uHum * (0.42 + 0.1 * fres), 0.85, charco);",         // cuánto tapa (oscurece) lo de abajo
+        "  vec3 col = mix(refl * uHum * (0.03 + 0.18 * fres), refl * (0.22 + 0.5 * fres), charco) + brillo * mix(0.5 * uHum, 1.0, charco);",   // el charco: espejo algo oscuro (agua sobre adoquín)
+        "  float f = niebla(); gl_FragColor = vec4(col * (1.0 - f), a * (1.0 - f));",
+        "}"].join("\n")
+    });
+    var capasMojadas = [];
+    // Capa de suelo mojado sobre rectángulos del suelo: [{ x, z, w, d, y }] (y = altura de la superficie)
+    function crearMojado(rects) {
+      var gs = rects.map(function (r) { var g = new THREE.PlaneGeometry(r.w, r.d); g.rotateX(-Math.PI / 2); g.translate(r.x + r.w / 2, r.y + 0.06, r.z + r.d / 2); return g; });
+      if (!gs.length) return null;
+      var m = new THREE.Mesh(THREE.mergeGeometries(gs), matMojado); m.renderOrder = 2; m.visible = false; escena.add(m); capasMojadas.push(m); return m;
+    }
+    // Agua: rectángulo { x, z, w, d, y } o círculo { cx, cz, r, y }. op: { color, orilla (color del borde), ancho (de la silueta), bordes: [z0, z1] | null }
+    function crearAgua(forma, op2) {
+      op2 = op2 || {};
+      var u = Object.assign({}, Uagua, { uAguaCol: { value: new THREE.Color(op2.color || "#3F7FA6") }, uOrilla: { value: new THREE.Color(op2.orilla || "#4A4238") },
+        uBorde: { value: forma.r ? { x: forma.cx, y: forma.cz, z: forma.r, w: 1 } : { x: op2.bordes ? op2.bordes[0] : -1e6, y: op2.bordes ? op2.bordes[1] : 1e6, z: 0, w: 0 } },   // vec4 (sin Vector4 en la librería)
+        uSil: { value: op2.ancho || 2.5 } });
+      var m = new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, premultipliedAlpha: true, fog: false, vertexShader: VERT_AGUA,
+        fragmentShader: GLSL_AGUA + [
+          "uniform vec3 uAguaCol, uOrilla; uniform vec4 uBorde; uniform float uSil;",
+          "void main(){",
+          "  vec3 V = normalize(cameraPosition - vW), N = normalOndas(0.08 + 0.12 * uLluvia);",
+          "  float fres = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 5.0);",
+          "  vec3 R = reflect(-V, N), refl = cielo(R);",
+          "  float bajo = 1.0 - clamp(uSolDir.y * 1.6, 0.0, 1.0);",
+          "  vec3 brillo = aS(uSolCol) * uSolF * (0.6 + 1.6 * bajo) * franja(R, uSolDir, 0.07, 0.08 + 0.45 * bajo * bajo) + aS(uLunaCol) * uLunaF * franja(R, uLunaDir, 0.06, 0.1);",
+          "  float dB = uBorde.w > 0.5 ? uBorde.z - distance(vW.xz, uBorde.xy) : min(vW.z - uBorde.x, uBorde.y - vW.z);",   // distancia a la orilla
+          "  float sil = 1.0 - smoothstep(0.0, uSil, dB + (ruido(vec2(vW.x * 0.6 + uT * 0.8, vW.z * 0.6)) - 0.5) * uSil * 0.8);",   // reflejo ondulado del muro
+          "  vec3 col = mix(aS(uAguaCol) * 0.6, refl, 0.3 + 0.6 * fres);",
+          "  col = mix(col, aS(uOrilla) * 0.5, sil * 0.85);",
+          "  float a = 0.9, f = niebla(); col = mix(col * a + brillo * (1.0 - sil), aS(uFogCol) * a, f);",
+          "  gl_FragColor = vec4(col, a);",
+          "}"].join("\n") });
+      var g = forma.r ? new THREE.CircleGeometry(forma.r, 28) : new THREE.PlaneGeometry(forma.w, forma.d);
+      g.rotateX(-Math.PI / 2); g.translate(forma.r ? forma.cx : forma.x + forma.w / 2, forma.y + 0.04, forma.r ? forma.cz : forma.z + forma.d / 2);
+      var mesh = new THREE.Mesh(g, m); mesh.renderOrder = 2; escena.add(mesh); return mesh;
+    }
+    var humedadActual = null;
+
     var niebla = op.niebla || [380, 1900];
     escena.fog = new THREE.Fog(0xCFE3F2, niebla[0], niebla[1]);    // perspectiva atmosférica: lo lejano se aclara hacia el horizonte
     var cielo = new THREE.HemisphereLight(0xCFE3F2, 0x6A5E52, 1.0); escena.add(cielo);
@@ -421,6 +518,16 @@
           var nubes = Cl ? Cl.nubosidad : 0, osc = M.Estrellas.oscuridadConLuna(I.oscuridad, L) * (1 - nubes);   // las nubes tapan las estrellas
           luna.material.opacity *= 1 - 0.9 * nubes; estrellasCielo.material.uniforms.uOsc.value = osc; estrellasCielo.visible = osc > 0.05;
         }
+        // suelo mojado y agua: el mismo cielo, la misma luz y el mismo astro que la escena
+        var Hm = humedadActual = Cl && M.Humedad ? M.Humedad.calcular(foto.t, CF) : { humedad: 0, charcos: 0, lluvia: 0 }, nubA = Cl ? Cl.nubosidad : 0;
+        Uagua.uCenit.value.copy(cieloReal.cenit); Uagua.uHorizonte.value.copy(cieloReal.horizonte); Uagua.uHorizonteSol.value.copy(cieloReal.horizonteSol);
+        Uagua.uSolDir.value.copy(haciaSol); Uagua.uSolCol.value.set(I.luz);
+        Uagua.uSolF.value = alt > -1 ? Math.min(1.3, I.intensidad) * (1 - 0.85 * nubA) : 0;          // se apaga con el sol: al atardecer pierde fuerza
+        Uagua.uLunaF.value = L && L.altura > 0 ? 0.9 * L.fraccion * I.oscuridad * (1 - 0.85 * nubA) : 0;   // de noche, la luna según su fase
+        if (L) Uagua.uLunaDir.value.set(L.hacia.este, L.hacia.arriba, L.hacia.sur).normalize();
+        Uagua.uHum.value = Hm.humedad; Uagua.uCharcos.value = Hm.charcos; Uagua.uLluvia.value = Hm.lluvia;
+        Uagua.uFogNear.value = escena.fog.near; Uagua.uFogFar.value = escena.fog.far;
+        capasMojadas.forEach(function (m) { m.visible = Hm.humedad > 0.01; });
         nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
         mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
         discoSol.visible = I.discoVisible; discoSol.material.color.set(I.discoColor); discoSol.scale.setScalar(420 * I.discoTam);
@@ -455,6 +562,7 @@
         estrellasCielo.position.copy(camara.position); estrellasCielo.material.uniforms.uT.value = ahora;
         lluvia3D.material.uniforms.uT.value = ahora; lluvia3D.material.uniforms.uCam.value.copy(camara.position);
         copasLista.forEach(function (c) { c.hojas.material.uniforms.uT.value = ahora; });
+        Uagua.uT.value = ahora;
         discoSol.position.copy(camara.position).addScaledVector(haciaSol, 2400);
         // hacia dónde mira la cámara respecto del sol: la niebla toma el color del horizonte de ESE lado
         adelante.set(cam.mira[0] - cam.pos[0], 0, cam.mira[2] - cam.pos[2]);
@@ -468,6 +576,7 @@
           matCielo.uniforms.cenit.value.copy(tmpA); matCielo.uniforms.horizonte.value.copy(tmpB); matCielo.uniforms.horizonteSol.value.copy(tmpC);
           escena.fog.color.copy(tmpB).lerp(tmpC, Math.pow(lado, 2.2));
         } else escena.fog.color.copy(cieloReal.horizonte).lerp(cieloReal.horizonteSol, Math.pow(lado, 2.2));
+        Uagua.uFogCol.value.copy(escena.fog.color);
         // la sombra sigue a lo que se mira: cubre ~340 unidades alrededor
         var fx = cam.mira[0], fz = cam.mira[2];
         sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaLuz.x * 700, haciaLuz.y * 700, fz + haciaLuz.z * 700);
@@ -493,7 +602,7 @@
       sombra: function () { return sombraActual; },
       luna: function () { return lunaActual; },
       estacion: function () { return estacionActual; }, clima: function () { return climaActual; },
-      copas: crearCopas,
+      copas: crearCopas, mojado: crearMojado, agua: crearAgua, humedad: function () { return humedadActual; },
       sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
     };
     return K;
