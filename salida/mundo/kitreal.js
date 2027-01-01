@@ -297,7 +297,8 @@
       copas: crearCopas, pasto: crearPasto, luces: crearLuces, mojado: function () { return null; }, agua: crearAgua,
       sombraRango: function () {},
       cargando: function () { return !M.Personas.fuentes[M.Reparto ? M.Reparto.protagonista() : "Male_Adult_08"]; },
-      gente: function () { return gente; }, camara: camara
+      gente: function () { return gente; }, camara: camara,
+      soltar: function () { if (luz && luz.soltar) luz.soltar(); luz = null; }   // al cambiar de calidad o de etapa (ver soltar3D en index.html)
     };
     if (M.Reparto) pedir(M.Reparto.protagonista());
     return K;

@@ -27,3 +27,10 @@ node empaquetar.mjs out tex ../
 ```
 
 Las recetas de color de cada modelo están al comienzo de `texturas.py` (`RECETAS`).
+
+## Versión liviana (solo para `salida-completa.html`)
+
+```bash
+node aligerar.mjs ../ ligeros          # mismas mallas y animaciones; texturas 512 (protagonistas) y 320 (resto)
+node ../../../completa.mjs ligeros      # arma salida/salida-completa.html y revisa que pese menos de 15 MB
+```

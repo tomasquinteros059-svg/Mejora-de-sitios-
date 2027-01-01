@@ -142,7 +142,9 @@
       var fx = foco ? foco.x : 0, fz = foco ? foco.z : 0, k = sc.far * 0.5;
       sol.target.position.set(fx, 0, fz); sol.position.set(fx + dirLuz.x * k, dirLuz.y * k, fz + dirLuz.z * k);
     }
-    return { poner: poner, centrar: centrar, sol: sol, cielo: cielo };
+    // liberar lo que vive en la tarjeta de video y no cuelga de la escena (entorno, generador, mapa de sombras)
+    function soltar() { if (entorno) entorno.dispose(); entorno = null; pmrem.dispose(); if (sol.shadow.map) { sol.shadow.map.dispose(); sol.shadow.map = null; } }
+    return { poner: poner, centrar: centrar, sol: sol, cielo: cielo, soltar: soltar };
   }
 
   // ---- geometría con texturas a escala del mundo -----------------------------------------------

@@ -62,9 +62,41 @@ estrellas (hecha) · 5 estaciones y clima (hecha) · 6 suelo mojado y agua (hech
 | Luz propia con halo | Halos de faroles y luciérnagas: puntos que suman luz; se notan más cuanto más oscuro. Luciérnagas sobre todo en noches de primavera y verano. | `kit3d.js` · `crearLuces` |
 | Encuadres variados | La vista "Cómic 3D" arma la lámina con primer plano, plano medio (detrás, por el hombro) y plano general. | `index.html` · `comic3D` |
 
-## Rediseño realista (en curso)
+## Estilo realista (el de ahora)
 
-El estilo pintado se reemplazará por uno realista, por fases. Mientras tanto el juego sigue con el estilo pintado.
+El juego se ve realista: ciudad, etapas y personas. Solo cambió la imagen; reglas, misiones, textos, controles,
+decisiones de NDAPREMO, reloj, clima y datos guardados son los mismos. El estilo anterior sigue con
+`index.html?estilo=pintado` (y es el que se usa si el navegador no tiene WebGL).
+
+**Dos formas de jugar**
+- `salida/index.html` por http (`cd salida && python3 -m http.server`): los modelos 3D se cargan a medida que hacen falta
+  (primero el protagonista y la calle, con una tarjeta breve de «Preparando la calle…»).
+- `salida/salida-completa.html`: todo en un archivo (13,7 MB), se abre con doble clic y funciona sin conexión.
+  Se regenera con `node salida/completa.mjs <carpeta de modelos livianos>`; los livianos salen de
+  `modelos/preparar/aligerar.mjs` (mismas mallas y animaciones, texturas más chicas). Tope: 15 MB.
+
+**Dónde está cada cosa**
+- `realista.js`, `texturas.js`, `ambiente.js`: luz, cielo, materiales, árboles, pasto, agua, lluvia y suelo mojado.
+- `kitreal.js`, `ciudadreal.js`: la ciudad realista (misma posición, tamaño, puerta y función de cada edificio).
+- `etapas3d.js`: las etapas; con el estilo realista usan el mismo kit (árboles dorados del Bosque, nubes de bruma, rocas).
+- `personas3d.js`: personas con esqueleto (caminar, esperar, correr, hablar, escuchar; parpadeo, respiración y mirada).
+- `reparto.js`: qué modelo le toca a cada persona (siempre el mismo), tintes, accesorios del guía y de los seres.
+- `retrato.js`: foto del modelo 3D para las tarjetas de diálogo (se guarda en caché).
+- `calidad.js`: tres niveles (baja, media, alta). Con «auto» el juego empieza según el equipo y baja un nivel si los
+  cuadros por segundo no alcanzan. Se cambia en el chip **Calidad** de arriba.
+- El protagonista lo elige el jugador (A, B o C) al empezar; queda guardado.
+
+**Textos en pantalla:** la franja de abajo del lienzo es del nombre de la cámara y de la ayuda de teclas; los
+subtítulos van siempre encima. La ayuda se esconde después de moverse y vuelve con el botón «?».
+
+**Pruebas:** `prueba_reparto.mjs` (la misma persona siempre con el mismo modelo, nunca dos iguales juntas),
+`prueba_guia.mjs` (el jugador nunca ve al guía, ni su sombra; corre en Chromium), `prueba_calidad.mjs` y las anteriores.
+
+### Historia del rediseño realista
+
+
+Fases: 0 revisión · 1 muestra · 2 luz, noche y clima · 3 ciudad · 4 personas · 5 etapas · 6 tomas de cine,
+vista lateral y textos · 7 calidad, archivo sin conexión y entrega. Capturas en `salida/capturas/fase*/`.
 
 - **Fase 0:** `capturas.mjs` saca las seis escenas de comparación con datos fijos → `salida/capturas/antes/`.
 - **Fase 1 (muestra, por aprobar):** `salida/muestra-realista.html` — una calle de día con el protagonista caminando,

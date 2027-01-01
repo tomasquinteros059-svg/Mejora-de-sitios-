@@ -181,6 +181,11 @@ canvas#trail { width: 100%; height: auto; border-radius: 10px; background: var(-
           <option value="1">x1</option><option value="3" selected>x3</option><option value="8">x8</option>
         </select>
       </label>
+      <label class="chip" for="selCal" title="Cuánto se dibuja en 3D. Auto baja solo si el equipo no alcanza.">Calidad
+        <select id="selCal" class="btn" style="padding:1px 4px;border:0;background:transparent">
+          <option value="auto">auto</option><option value="baja">baja</option><option value="media">media</option><option value="alta">alta</option>
+        </select>
+      </label>
       <button class="btn" id="btnPause" type="button">Pausar</button>
       <button class="btn" id="btnSound" type="button" aria-pressed="true">Sonido: sí</button>
     </div>
@@ -5227,6 +5232,93 @@ void main() {
   });
 })(typeof window !== "undefined" ? window : globalThis);
 
+/* ── mundo/calidad.js ── */
+/* Salida · Mundo.Calidad — cuánto se dibuja en 3D.
+ *
+ * Tres niveles (baja, media, alta). El jugador elige uno, o "auto": el juego
+ * empieza según el equipo y baja un nivel si los cuadros por segundo no alcanzan
+ * (meta: 30 en el celular, 50+ en el computador). Nunca sube solo: subir y bajar
+ * de nivel a cada rato se ve peor que quedarse en uno.
+ *
+ * Lo que cambia con el nivel: resolución del 3D, tamaño y alcance de las sombras,
+ * distancia de detalle, cuántos vecinos se dibujan, gotas de lluvia, pasto,
+ * texturas y focos de luz. Nada de esto toca reglas, choques ni recorridos.
+ */
+(function (raiz) {
+  "use strict";
+  var M = raiz.Mundo = raiz.Mundo || {};
+  var E = 4.2;   // unidades del juego por metro
+
+  var NIVELES = {
+    baja:  { nombre: "baja",  pixel: 0.8,  sombra: 1024, radioSombra: 30 * E, detalle: 190, gente: 10, lluvia: 1500, pasto: 0.45, textura: 256,  focos: 2 },
+    media: { nombre: "media", pixel: 1.15, sombra: 2048, radioSombra: 44 * E, detalle: 300, gente: 18, lluvia: 4000, pasto: 1,    textura: 512,  focos: 5 },
+    alta:  { nombre: "alta",  pixel: 1.5,  sombra: 4096, radioSombra: 56 * E, detalle: 420, gente: 18, lluvia: 7000, pasto: 1.4,  textura: 1024, focos: 8 }
+  };
+  var ORDEN = ["baja", "media", "alta"];
+  var CLAVE = "salida.calidad";
+
+  function leer() { try { return localStorage.getItem(CLAVE); } catch (e) { return null; } }
+  function guardar(v) { try { localStorage.setItem(CLAVE, v); } catch (e) {} }
+
+  /** Nivel de partida en "auto", según el equipo (sin medir nada todavía). */
+  function segunEquipo(nav, pantalla) {
+    nav = nav || (typeof navigator !== "undefined" ? navigator : {});
+    var tactil = pantalla ? pantalla.tactil : (typeof matchMedia !== "undefined" && matchMedia("(pointer:coarse)").matches);
+    var memoria = nav.deviceMemory || 8, nucleos = nav.hardwareConcurrency || 4;
+    if (tactil) return memoria >= 8 && nucleos >= 8 ? "media" : "baja";   // celular: media solo en equipos potentes (memoria de video)
+    return memoria >= 8 && nucleos >= 8 ? "alta" : "media";
+  }
+
+  var estado = { eleccion: "auto", nivel: "media", muestras: [], suma: 0, espera: 0, bajadas: 0 };
+  (function iniciar() {
+    var g = leer();
+    estado.eleccion = g && (g === "auto" || NIVELES[g]) ? g : "auto";
+    estado.nivel = estado.eleccion === "auto" ? segunEquipo() : estado.eleccion;
+  })();
+
+  function cambiar(nivel, motivo) {
+    if (!NIVELES[nivel] || nivel === estado.nivel) return false;
+    var antes = estado.nivel; estado.nivel = nivel; estado.muestras = []; estado.suma = 0; estado.espera = 6;
+    if (C.alCambiar) C.alCambiar(NIVELES[nivel], NIVELES[antes], motivo);
+    return true;
+  }
+
+  var C = M.Calidad = {
+    NIVELES: NIVELES, ORDEN: ORDEN, segunEquipo: segunEquipo,
+    /** El nivel en uso (objeto con todos los números). */
+    actual: function () { return NIVELES[estado.nivel]; },
+    /** Lo que eligió el jugador: "auto", "baja", "media" o "alta". */
+    eleccion: function () { return estado.eleccion; },
+    /** El jugador elige. "auto" vuelve al nivel del equipo y permite bajar solo. */
+    elegir: function (v) {
+      if (v !== "auto" && !NIVELES[v]) return;
+      estado.eleccion = v; guardar(v); estado.bajadas = 0;
+      cambiar(v === "auto" ? segunEquipo() : v, "jugador");
+    },
+    /**
+     * Llamar una vez por cuadro dibujado en 3D, con el tiempo real del cuadro (segundos).
+     * Mide los cuadros por segundo de los últimos 4 segundos; en "auto", si no alcanzan, baja un nivel.
+     * Devuelve los cuadros por segundo medidos (o null si aún no hay datos).
+     */
+    medir: function (dt, meta) {
+      if (!(dt > 0) || dt > 1) return null;          // pestaña dormida o pausa: no cuenta
+      if (estado.espera > 0) { estado.espera -= dt; return null; }   // recién cambiado: dejar que se asiente
+      estado.muestras.push(dt); estado.suma += dt;
+      while (estado.muestras.length > 1 && estado.suma - estado.muestras[0] >= 4) estado.suma -= estado.muestras.shift();   // ventana de 4 s
+      if (estado.suma < 4) return null;
+      var fps = estado.muestras.length / estado.suma;
+      meta = meta || 30;
+      if (estado.eleccion === "auto" && fps < meta * 0.8) {
+        var i = ORDEN.indexOf(estado.nivel);
+        if (i > 0) { estado.bajadas++; cambiar(ORDEN[i - 1], "auto"); }
+      }
+      return fps;
+    },
+    fps: function () { return estado.suma > 0.5 ? estado.muestras.length / estado.suma : null; },
+    alCambiar: null
+  };
+})(typeof window !== "undefined" ? window : globalThis);
+
 /* ── mundo/reloj.js ── */
 /* =========================================================
  *  Salida · Mundo — RelojMundo: el ÚNICO reloj del juego
@@ -7578,7 +7670,9 @@ void main() {
       var fx = foco ? foco.x : 0, fz = foco ? foco.z : 0, k = sc.far * 0.5;
       sol.target.position.set(fx, 0, fz); sol.position.set(fx + dirLuz.x * k, dirLuz.y * k, fz + dirLuz.z * k);
     }
-    return { poner: poner, centrar: centrar, sol: sol, cielo: cielo };
+    // liberar lo que vive en la tarjeta de video y no cuelga de la escena (entorno, generador, mapa de sombras)
+    function soltar() { if (entorno) entorno.dispose(); entorno = null; pmrem.dispose(); if (sol.shadow.map) { sol.shadow.map.dispose(); sol.shadow.map = null; } }
+    return { poner: poner, centrar: centrar, sol: sol, cielo: cielo, soltar: soltar };
   }
 
   // ---- geometría con texturas a escala del mundo -----------------------------------------------
@@ -8170,9 +8264,27 @@ void main() {
   }
 
   // Ajustes de material que el .glb no puede expresar bien
-  function prepararMateriales(escena) {
+  // Texturas según la calidad: en el celular, 768 px por persona es mucha memoria de video (≈3 MB cada una).
+  // Se achican al cargar (baja: 256, media: 512; alta: las originales). El protagonista conserva el doble.
+  var achicadas = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+  function achicar(tex, lado) {
+    var img = tex && tex.image; if (!img || !img.width || (achicadas && achicadas.has(tex))) return;
+    if (img.width <= lado && img.height <= lado) return;
+    var k = lado / Math.max(img.width, img.height), cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(img.width * k)); cv.height = Math.max(1, Math.round(img.height * k));
+    var c = cv.getContext("2d"); c.imageSmoothingQuality = "high"; c.drawImage(img, 0, 0, cv.width, cv.height);
+    if (img.close) img.close();
+    tex.image = cv; tex.needsUpdate = true; if (achicadas) achicadas.add(tex);
+  }
+  function ladoPersonas(protagonista) {
+    var t = (M.Calidad && M.Calidad.actual().textura) || 1024;
+    return t >= 1024 ? Infinity : protagonista ? t * 2 : t;
+  }
+  function prepararMateriales(escena, nombre) {
+    var lado = typeof document !== "undefined" ? ladoPersonas(!!(M.Reparto && M.Reparto.protagonista && M.Reparto.protagonista() === nombre)) : Infinity;   // solo el protagonista elegido
     escena.traverse(function (o) {
       if (!o.isMesh) return;
+      if (lado < Infinity) ["map", "normalMap", "roughnessMap", "metalnessMap", "alphaMap"].forEach(function (k) { achicar(o.material[k], k === "normalMap" ? lado / 2 : lado); });
       o.castShadow = true; o.receiveShadow = true;
       o.frustumCulled = false;   // la caja de una malla con huesos no sigue a la animación: mejor no recortarla
       var m = o.material;
@@ -8239,9 +8351,11 @@ void main() {
   }
 
   var enCurso = {};
+  // salida-completa.html (sin conexión) trae los modelos incrustados: Mundo.MODELOS_EMBEBIDOS[archivo] = "data:…"
+  function urlDe(base, arch) { var e = M.MODELOS_EMBEBIDOS; return (e && e[arch]) || base + arch; }
   function cargarAnims(base, genero) {
     var tareas = NOMBRES.filter(function (k) { return !clips[genero][k]; }).map(function (k) {
-      var url = base + archivo(genero, k);
+      var url = urlDe(base, archivo(genero, k));
       return enCurso[url] || (enCurso[url] = cargarGLB(url).then(function (g) { var c = g.animations[0]; c.name = k; clips[genero][k] = c; }));
     });
     return Promise.all(tareas);
@@ -8253,9 +8367,9 @@ void main() {
     (modelos || []).forEach(function (n) {
       tareas.push(cargarAnims(base, generoDe(n)));
       if (fuentes[n]) return;
-      var url = base + n + ".glb";
+      var url = urlDe(base, n + ".glb");
       tareas.push(enCurso[url] || (enCurso[url] = cargarGLB(url).then(function (g) {
-        prepararMateriales(g.scene);
+        prepararMateriales(g.scene, n);
         var caja = new raiz.THREE.Box3().setFromObject(g.scene);
         fuentes[n] = { gltf: g, scene: g.scene, genero: generoDe(n), alto: caja.max.y - caja.min.y || 1.8, clips: null, paso: null };
       })));
@@ -9015,7 +9129,8 @@ void main() {
       copas: crearCopas, pasto: crearPasto, luces: crearLuces, mojado: function () { return null; }, agua: crearAgua,
       sombraRango: function () {},
       cargando: function () { return !M.Personas.fuentes[M.Reparto ? M.Reparto.protagonista() : "Male_Adult_08"]; },
-      gente: function () { return gente; }, camara: camara
+      gente: function () { return gente; }, camara: camara,
+      soltar: function () { if (luz && luz.soltar) luz.soltar(); luz = null; }   // al cambiar de calidad o de etapa (ver soltar3D en index.html)
     };
     if (M.Reparto) pedir(M.Reparto.protagonista());
     return K;
@@ -11387,7 +11502,7 @@ void main() {
     var e = null;
     try {
       if (clave === "j" || clave === "g") e = (realista3D() ? Mundo.CiudadReal : Mundo.Escena3D).crear(THREE, { B: B, W: W, H: H, T: T, VX: VX, HY: HY, CANAL_Y: CANAL_Y, PLAZA: PLAZA, CLOCK: CLOCK, CALLE: CALLE, HOUSE_C: HOUSE_C, TYPE_C: TYPE_C }, clave === "j" ? Mundo.PALETA_JUGADOR : Mundo.PALETA_GUIA);
-      else e = Mundo.Etapas3D[CLAVE_ETAPA[clave]](THREE, datosEtapa3D(clave));
+      else { Object.keys(M3.esc).forEach(function (k) { if (CLAVE_ETAPA[k] && k !== clave) soltar3D(k); }); e = Mundo.Etapas3D[CLAVE_ETAPA[clave]](THREE, datosEtapa3D(clave)); }   // una etapa a la vez en memoria
       if (M3.sol) e.ponerLuz(M3.sol, RELOJ.foto());
     } catch (err) { console.warn("Sin 3D para " + clave + ":", err); e = null; if (CLAVE_ETAPA[clave]) falla3D(clave); }
     M3.esc[clave] = e; return e;
@@ -11403,7 +11518,24 @@ void main() {
     cv.addEventListener("pointerup", fin); cv.addEventListener("pointercancel", fin);
   });
   function camaraDetras() { return G.mode !== "libre" && G.viewP === "3d" && !M3_FALLO && G.cam3P !== "arriba"; }
-  var DPR3 = Math.min(DPR, 1.5);   // el 3D se dibuja a 1,5× como máximo: fluido en el celular
+  // Resolución del 3D según el nivel de calidad (baja 0,8× · media 1,15× · alta 1,5×; nunca más que la pantalla)
+  function dpr3() { return Math.min(DPR, Mundo.Calidad ? Mundo.Calidad.actual().pixel : 1.5); }
+  // Liberar la memoria de una escena 3D (geometrías, materiales y texturas en la tarjeta de video)
+  function soltar3D(clave) {
+    var e = M3 && M3.esc[clave]; delete M3.esc[clave]; if (!e || !e.escena) return;
+    e.escena.traverse(function (o) {
+      if (o.geometry) o.geometry.dispose();
+      (Array.isArray(o.material) ? o.material : o.material ? [o.material] : []).forEach(function (m) {
+        for (var k in m) if (m[k] && m[k].isTexture) m[k].dispose();
+        m.dispose();
+      });
+    });
+    if (e.soltar) e.soltar();
+  }
+  if (Mundo.Calidad) Mundo.Calidad.alCambiar = function (nuevo) {   // otro nivel: se rearman las escenas (sombras, pasto, lluvia) y el búfer
+    if (M3) { Object.keys(M3.esc).forEach(soltar3D); M3.bw = M3.bh = 0; M3.luzT = -1e9; if (M3.r.shadowMap) M3.r.shadowMap.needsUpdate = true; }
+    var s = $("selCal"); if (s) { s.value = Mundo.Calidad.eleccion(); s.title = "En uso: " + nuevo.nombre; }
+  };
   // Luz y cielo: solo se recalculan cuando el reloj avanzó al menos Mundo.CONFIG.recalcularCadaMinutos
   function luz3D() {
     if (Math.abs(RELOJ.t - M3.luzT) < Mundo.CONFIG.recalcularCadaMinutos * 60 && M3.climaV === Mundo.Clima.cambio) return;
@@ -11418,7 +11550,7 @@ void main() {
     var gente = [];
     for (var i = 0; i < NPCS.length; i++) { var n = NPCS[i]; if (n.inside || n.taken || !cerca(n)) continue; gente.push(n); }
     gente.sort(function (a, b) { return Math.hypot(a.x - foco.x, a.y - foco.y) - Math.hypot(b.x - foco.x, b.y - foco.y); });
-    gente.slice(0, 18).forEach(function (n) {
+    gente.slice(0, Mundo.Calidad ? Mundo.Calidad.actual().gente : 18).forEach(function (n) {   // a lo más 18 vecinos (10 en calidad baja)
       if (!n.look) n.look = look(n.p.id, n.p);
       L.push({ id: "n" + n.p.id, x: n.x, y: n.y, L: n.look, escala: n.look.kid ? 0.62 : n.look.teen ? 0.86 : 1 });
     });
@@ -11433,7 +11565,7 @@ void main() {
     return L;
   }
   function pintar3D(c, x, y, w, h, esc, cam) {
-    var pw = Math.max(1, Math.round(w * DPR3)), ph = Math.max(1, Math.round(h * DPR3));
+    var d3 = dpr3(), pw = Math.max(1, Math.round(w * d3)), ph = Math.max(1, Math.round(h * d3)); M3.dibujado = true;
     if (pw > M3.bw || ph > M3.bh) { M3.bw = Math.max(M3.bw, pw); M3.bh = Math.max(M3.bh, ph); M3.r.setSize(M3.bw, M3.bh, false); }
     esc.dibujar(M3.r, cam, pw, ph);
     c.drawImage(M3.lienzo, 0, M3.bh - ph, pw, ph, x, y, w, h);
@@ -13098,6 +13230,9 @@ void main() {
   //  Botones generales y bucle
   // =========================================================
   $("selSpeed").addEventListener("change", function () { G.speed = +this.value; });
+  if (Mundo.Calidad) { $("selCal").value = Mundo.Calidad.eleccion(); $("selCal").title = "En uso: " + Mundo.Calidad.actual().nombre; $("selCal").addEventListener("change", function () { Mundo.Calidad.elegir(this.value); }); }
+  else $("selCal").parentNode.hidden = true;
+  var META_FPS = matchMedia("(pointer:coarse)").matches ? 30 : 45;   // celular 30, computador 45+ (ideal 60)
   $("btnPause").addEventListener("click", function () { if (!G.started) return; G.paused = !G.paused; this.textContent = G.paused ? "Seguir" : "Pausar"; });
   $("btnSound").addEventListener("click", function () { G.soundOn = !G.soundOn; this.textContent = "Sonido: " + (G.soundOn ? "sí" : "no"); this.setAttribute("aria-pressed", String(G.soundOn)); if (!G.soundOn) try { speechSynthesis.cancel(); } catch (e) {} });
   var last = 0, lastHud = 0, DT_REAL = 0;
@@ -13105,6 +13240,7 @@ void main() {
     var dt = last ? Math.min(0.05, (ts - last) / 1000) : 0;
     DT_REAL = last ? Math.min(0.5, (ts - last) / 1000) : 0; last = ts;   // el reloj del mundo usa el tiempo real (aunque el equipo dé pocos cuadros)
     PRUEBA.tick(DT_REAL);
+    if (M3 && M3.dibujado && Mundo.Calidad && !document.hidden) { Mundo.Calidad.medir(DT_REAL, META_FPS); M3.dibujado = false; }
     if (G.started && !G.paused && (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].some(function (k) { return keys[k]; }) || (TOQUE.on && Math.hypot(TOQUE.x, TOQUE.y) > 0.2))) moviendo(DT_REAL);
     if (G.mode === "gob") {
       if (!G.paused) updateGob(dt);

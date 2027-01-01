@@ -20,7 +20,8 @@ Licencia: **MIT**. Copia en `modelos/LICENCIA_ROCKETBOX.md`.
 | `modelos/Male_Adult_14.glb`, `Female_Adult_11.glb` | `Assets/Avatars/Adults/...` | Guía (hombre / mujer): chaqueta de cuero. Las antiparras y el tanque de bronce se arman en el juego (reparto.js). |
 | `modelos/anim_correr/hablar/escuchar.glb`, `anim_f_*.glb` | `m_run_neutral_01`, `m_gestic_talk_neutral_01`, `m_gestic_listen_neutral_01` y las de mujer (`f_walk_neutral_01`, `f_idle_neutral_01`, `f_run_neutral_01`, `f_gestic_*_neutral_01`) | Igual que las otras animaciones. |
 
-Cómo se regeneran: `modelos/preparar/README.md`.
+Cómo se regeneran: `modelos/preparar/README.md`. En `salida-completa.html` van incrustados los mismos modelos,
+con texturas más chicas (`modelos/preparar/aligerar.mjs`); la licencia es la misma.
 
 ## Texturas del mundo
 

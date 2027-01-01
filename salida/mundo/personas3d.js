@@ -47,9 +47,27 @@
   }
 
   // Ajustes de material que el .glb no puede expresar bien
-  function prepararMateriales(escena) {
+  // Texturas según la calidad: en el celular, 768 px por persona es mucha memoria de video (≈3 MB cada una).
+  // Se achican al cargar (baja: 256, media: 512; alta: las originales). El protagonista conserva el doble.
+  var achicadas = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+  function achicar(tex, lado) {
+    var img = tex && tex.image; if (!img || !img.width || (achicadas && achicadas.has(tex))) return;
+    if (img.width <= lado && img.height <= lado) return;
+    var k = lado / Math.max(img.width, img.height), cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(img.width * k)); cv.height = Math.max(1, Math.round(img.height * k));
+    var c = cv.getContext("2d"); c.imageSmoothingQuality = "high"; c.drawImage(img, 0, 0, cv.width, cv.height);
+    if (img.close) img.close();
+    tex.image = cv; tex.needsUpdate = true; if (achicadas) achicadas.add(tex);
+  }
+  function ladoPersonas(protagonista) {
+    var t = (M.Calidad && M.Calidad.actual().textura) || 1024;
+    return t >= 1024 ? Infinity : protagonista ? t * 2 : t;
+  }
+  function prepararMateriales(escena, nombre) {
+    var lado = typeof document !== "undefined" ? ladoPersonas(!!(M.Reparto && M.Reparto.protagonista && M.Reparto.protagonista() === nombre)) : Infinity;   // solo el protagonista elegido
     escena.traverse(function (o) {
       if (!o.isMesh) return;
+      if (lado < Infinity) ["map", "normalMap", "roughnessMap", "metalnessMap", "alphaMap"].forEach(function (k) { achicar(o.material[k], k === "normalMap" ? lado / 2 : lado); });
       o.castShadow = true; o.receiveShadow = true;
       o.frustumCulled = false;   // la caja de una malla con huesos no sigue a la animación: mejor no recortarla
       var m = o.material;
@@ -116,9 +134,11 @@
   }
 
   var enCurso = {};
+  // salida-completa.html (sin conexión) trae los modelos incrustados: Mundo.MODELOS_EMBEBIDOS[archivo] = "data:…"
+  function urlDe(base, arch) { var e = M.MODELOS_EMBEBIDOS; return (e && e[arch]) || base + arch; }
   function cargarAnims(base, genero) {
     var tareas = NOMBRES.filter(function (k) { return !clips[genero][k]; }).map(function (k) {
-      var url = base + archivo(genero, k);
+      var url = urlDe(base, archivo(genero, k));
       return enCurso[url] || (enCurso[url] = cargarGLB(url).then(function (g) { var c = g.animations[0]; c.name = k; clips[genero][k] = c; }));
     });
     return Promise.all(tareas);
@@ -130,9 +150,9 @@
     (modelos || []).forEach(function (n) {
       tareas.push(cargarAnims(base, generoDe(n)));
       if (fuentes[n]) return;
-      var url = base + n + ".glb";
+      var url = urlDe(base, n + ".glb");
       tareas.push(enCurso[url] || (enCurso[url] = cargarGLB(url).then(function (g) {
-        prepararMateriales(g.scene);
+        prepararMateriales(g.scene, n);
         var caja = new raiz.THREE.Box3().setFromObject(g.scene);
         fuentes[n] = { gltf: g, scene: g.scene, genero: generoDe(n), alto: caja.max.y - caja.min.y || 1.8, clips: null, paso: null };
       })));
