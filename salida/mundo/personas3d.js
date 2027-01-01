@@ -17,15 +17,29 @@
  *     la persona, por eso los pies no resbalan, vaya lenta o rápida.
  *   - esperar: según el tiempo del reloj del juego, desfasado por persona (semilla).
  *
+ *   - correr: igual que caminar, con su propio largo de paso.
+ *   - girar en el lugar: la persona da pasitos según el ÁNGULO girado.
+ *   - hablar / escuchar: gestos de conversación (cuando el juego los pide con e.gesto).
+ *   - parpadeo y mirada: el parpadeo baja el hueso del párpado; la cabeza gira (con tope) hacia
+ *     quien mira (e.mira). La respiración viene en la animación "esperar".
+ *
+ *  Animaciones de hombre (m) y de mujer (f): mismo esqueleto, distinta manera de moverse.
+ *  Los niños usan las mismas, con el movimiento de la cadera escalado a su tamaño (si no, flotarían).
+ *
+ *  Ropa: la textura de rugosidad trae en su canal rojo una máscara "tela / piel" (ver preparar/texturas.py).
+ *  Con op.tinte se tiñe la tela sin tocar piel ni pelo: dos vecinos con el mismo modelo no se ven iguales.
+ *
  *  Uso:
- *    Personas.cargar(base).then(...)              → baja los modelos y animaciones (una vez)
- *    var p = Personas.crear("Male_Adult_17", { alto: 7.6 })
- *    escena.add(p.raiz);  p.poner({ x, y, z, rumbo, distancia, velocidad, tiempo, semilla })
+ *    Personas.cargar(base, ["Female_Adult_01"]).then(...)   → baja modelos y animaciones (una vez)
+ *    var p = Personas.crear("Female_Adult_01", { alto: 7.2, tinte: "#6A4A8A" })
+ *    escena.add(p.raiz);  p.poner({ x, y, z, rumbo, distancia, velocidad, tiempo, semilla, gesto, mira })
  * ========================================================= */
 (function (raiz) {
   var M = raiz.Mundo = raiz.Mundo || {};
-  var fuentes = {}, clips = {}, pasoCiclo = null;   // pasoCiclo: metros (del modelo) que avanza un ciclo de caminar
-  var ANIMS = { caminar: "anim_caminar.glb", esperar: "anim_esperar.glb" };
+  var fuentes = {}, clips = { m: {}, f: {} };
+  var NOMBRES = ["caminar", "esperar", "correr", "hablar", "escuchar"];
+  function archivo(genero, k) { return "anim_" + (genero === "f" ? "f_" : "") + k + ".glb"; }
+  function generoDe(nombre) { return /Female/.test(nombre) ? "f" : "m"; }
 
   function cargarGLB(url) {
     var T = raiz.THREE;
@@ -56,6 +70,7 @@
       } else {
         m.roughness = 0.95; m.envMapIntensity = 0.7;
       }
+      m.metalnessMap = null;    // la textura de rugosidad trae la máscara de ropa en el rojo; el metal es 0 igual
       m.needsUpdate = true;
     });
   }
@@ -77,7 +92,7 @@
     n.needsUpdate = true;
   }
 
-  // Mide cuánto avanza un ciclo de caminar: en el ciclo "en el lugar", cada pie retrocede un paso
+  // Mide cuánto avanza un ciclo de caminar (o correr): en el ciclo "en el lugar", cada pie retrocede un paso
   // mientras apoya; el cuerpo avanza dos pasos por ciclo.
   function medirPaso(escena, clip) {
     var T = raiz.THREE, mix = new T.AnimationMixer(escena), acc = mix.clipAction(clip); acc.play();
@@ -88,52 +103,141 @@
     return 2 * (max - min);
   }
 
-  function cargar(base, modelos) {
-    base = base || "mundo/modelos/";
-    var nombres = modelos || [];
-    var tareas = (nombres || []).filter(function (n) { return !fuentes[n]; }).map(function (n) {
-      return cargarGLB(base + n + ".glb").then(function (g) { prepararMateriales(g.scene); fuentes[n] = g; });
+  // Las animaciones se grabaron con un adulto: la traslación de la raíz y la pelvis se escala al tamaño del modelo.
+  function adaptarClip(clip, escena) {
+    var tracks = clip.tracks.map(function (t) {
+      var m = /^(.*)\.position$/.exec(t.name); if (!m) return t;
+      var hueso = escena.getObjectByName(m[1]); if (!hueso) return t;
+      var v = t.values, l0 = Math.hypot(v[0], v[1], v[2]), l1 = hueso.position.length();
+      if (!(l0 > 1e-6) || Math.abs(l1 / l0 - 1) < 0.04) return t;
+      var c = t.clone(), k = l1 / l0; for (var i = 0; i < c.values.length; i++) c.values[i] *= k; return c;
     });
-    Object.keys(ANIMS).forEach(function (k) {
-      if (!clips[k]) tareas.push(cargarGLB(base + ANIMS[k]).then(function (g) {
-        var c = g.animations[0]; c.name = k;
-        // quitar pistas de huesos que el modelo no tiene (así no avisa en consola)
-        clips[k] = c;
-      }));
-    });
-    return Promise.all(tareas).then(function () {
-      var una = fuentes[Object.keys(fuentes)[0]];
-      if (una && pasoCiclo == null && clips.caminar) pasoCiclo = medirPaso(raiz.THREE.SkeletonUtils.clone(una.scene), clips.caminar);
-    });
+    return new raiz.THREE.AnimationClip(clip.name, clip.duration, tracks);
   }
 
-  /** op: { alto (unidades del juego, 7.6 por defecto) } */
+  var enCurso = {};
+  function cargarAnims(base, genero) {
+    var tareas = NOMBRES.filter(function (k) { return !clips[genero][k]; }).map(function (k) {
+      var url = base + archivo(genero, k);
+      return enCurso[url] || (enCurso[url] = cargarGLB(url).then(function (g) { var c = g.animations[0]; c.name = k; clips[genero][k] = c; }));
+    });
+    return Promise.all(tareas);
+  }
+
+  function cargar(base, modelos) {
+    base = base || "mundo/modelos/";
+    var tareas = [];
+    (modelos || []).forEach(function (n) {
+      tareas.push(cargarAnims(base, generoDe(n)));
+      if (fuentes[n]) return;
+      var url = base + n + ".glb";
+      tareas.push(enCurso[url] || (enCurso[url] = cargarGLB(url).then(function (g) {
+        prepararMateriales(g.scene);
+        var caja = new raiz.THREE.Box3().setFromObject(g.scene);
+        fuentes[n] = { gltf: g, scene: g.scene, genero: generoDe(n), alto: caja.max.y - caja.min.y || 1.8, clips: null, paso: null };
+      })));
+    });
+    return Promise.all(tareas).then(function () { (modelos || []).forEach(prepararModelo); });
+  }
+  // Clips adaptados y largo de paso de cada modelo (una vez, cuando están modelo y animaciones)
+  function prepararModelo(n) {
+    var f = fuentes[n]; if (!f || f.clips) return;
+    var cg = clips[f.genero]; if (!cg.caminar) return;
+    var T = raiz.THREE, muestra = T.SkeletonUtils.clone(f.scene);
+    f.clips = {}; NOMBRES.forEach(function (k) { if (cg[k]) f.clips[k] = adaptarClip(cg[k], muestra); });
+    f.paso = { caminar: medirPaso(muestra, f.clips.caminar), correr: f.clips.correr ? medirPaso(muestra, f.clips.correr) : 0 };
+  }
+
+  // Ropa teñida: se comparte un material por (material original, tinte)
+  var tenidos = {};
+  function tenir(mat, tinte, fuerza) {
+    var clave = mat.uuid + tinte + fuerza; if (tenidos[clave]) return tenidos[clave];
+    var m = mat.clone(), c = new raiz.THREE.Color(tinte);
+    m.onBeforeCompile = function (sh) {
+      sh.uniforms.uTinte = { value: c }; sh.uniforms.uFuerza = { value: fuerza };
+      sh.fragmentShader = "uniform vec3 uTinte; uniform float uFuerza;\n" + sh.fragmentShader.replace("#include <map_fragment>",
+        "#include <map_fragment>\n#ifdef USE_ROUGHNESSMAP\n float ropaT = texture2D(roughnessMap, vRoughnessMapUv).r;\n" +
+        " float lumT = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));\n" +
+        " diffuseColor.rgb = mix(diffuseColor.rgb, uTinte * (0.35 + lumT * 1.9), smoothstep(0.4, 0.8, ropaT) * uFuerza);\n#endif");
+    };
+    m.customProgramCacheKey = function () { return "tenido"; };
+    return (tenidos[clave] = m);
+  }
+
+  function smooth(a, b, x) { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); }
+
+  /** op: { alto (unidades del juego, 7.6 por defecto), tinte ("#rrggbb", opcional), fuerzaTinte (0..1), encorvado (rad) } */
   function crear(nombre, op) {
-    op = op || {}; var T = raiz.THREE, g = fuentes[nombre];
-    if (!g) throw new Error("modelo no cargado: " + nombre);
-    var modelo = T.SkeletonUtils.clone(g.scene);      // comparte mallas y texturas; solo copia los huesos
-    var caja = new T.Box3().setFromObject(g.scene), altoModelo = caja.max.y - caja.min.y || 1.8;
-    var esc = (op.alto || 7.6) / altoModelo;
+    op = op || {}; var T = raiz.THREE, f = fuentes[nombre];
+    if (!f) throw new Error("modelo no cargado: " + nombre);
+    prepararModelo(nombre);
+    var modelo = T.SkeletonUtils.clone(f.scene);      // comparte mallas y texturas; solo copia los huesos
+    if (op.tinte) modelo.traverse(function (o) { if (o.isMesh && /body/.test(o.material.name)) o.material = tenir(o.material, op.tinte, op.fuerzaTinte != null ? op.fuerzaTinte : 0.55); });
+    var esc = (op.alto || 7.6) / f.alto;
     var cuerpo = new T.Group(); cuerpo.add(modelo); modelo.scale.setScalar(esc);
     modelo.rotation.y = Math.PI / 2;                   // el modelo mira a +Z; el juego usa rumbo 0 = +X (este)
     var raizP = new T.Group(); raizP.add(cuerpo);
-    var mix = new T.AnimationMixer(modelo), acc = {};
-    Object.keys(clips).forEach(function (k) { acc[k] = mix.clipAction(clips[k]); acc[k].play(); acc[k].setEffectiveWeight(0); });
-    var paso = (pasoCiclo || 1.4) * esc;               // unidades del juego que avanza un ciclo de caminar
-    var vCaminar = paso / (clips.caminar ? clips.caminar.duration : 1.1);   // velocidad "natural" del clip
+    var mix = new T.AnimationMixer(modelo), acc = {}, C = f.clips || {};
+    Object.keys(C).forEach(function (k) { acc[k] = mix.clipAction(C[k]); acc[k].play(); acc[k].setEffectiveWeight(0); });
+    var paso = ((f.paso && f.paso.caminar) || 1.4) * esc, pasoC = ((f.paso && f.paso.correr) || 2.6) * esc;   // unidades del juego por ciclo
+    var vCaminar = paso / (C.caminar ? C.caminar.duration : 1.1), vCorrer = pasoC / (C.correr ? C.correr.duration : 0.7);
 
-    /** e: { x, y, z, rumbo (rad, 0 = este, π/2 = sur), distancia (recorrida, acumulada), velocidad (unid/s), tiempo (s del reloj), semilla } */
+    // huesos para parpadeo y mirada
+    function hueso(n) { return modelo.getObjectByName("Bip01_" + n) || modelo.getObjectByName("Bip01 " + n); }
+    var cabeza = hueso("Head"), cuello = hueso("Neck"), parpados = [["REyeBlinkTop", "REyeBlinkBottom"], ["LEyeBlinkTop", "LEyeBlinkBottom"]].map(function (p) {
+      var a = hueso(p[0]), b = hueso(p[1]); return a && b && a.parent === b.parent ? { a: a, desde: a.position.clone(), hasta: b.position.clone() } : null;
+    }).filter(Boolean);
+    var columna = hueso("Spine1"), encorvado = op.encorvado || 0, derecha = new T.Vector3();
+    var giroAcum = 0, rumboPrev = null, tPrev = null, yawCabeza = 0, qTmp = new T.Quaternion(), qPadre = new T.Quaternion(), eje = new T.Vector3(0, 1, 0), vTmp = new T.Vector3();
+
+    /** e: { x, y, z, rumbo (rad, 0 = este, π/2 = sur), distancia (recorrida, acumulada), velocidad (unid/s), tiempo (s del reloj), semilla,
+     *       gesto ("hablar" | "escuchar" | null), mira ({x, y, z} en el mundo, o null) } */
     function poner(e) {
       raizP.position.set(e.x || 0, e.y || 0, e.z || 0);
-      raizP.rotation.y = -(e.rumbo || 0);
-      var s = e.semilla || 0, w = Math.max(0, Math.min(1, (e.velocidad || 0) / (vCaminar * 0.45)));
-      w = w * w * (3 - 2 * w);
-      if (acc.caminar) { var d = clips.caminar.duration; acc.caminar.time = (((e.distancia || 0) / paso + s * 0.37) % 1 + 1) % 1 * d; acc.caminar.setEffectiveWeight(w); }
-      if (acc.esperar) { var de = clips.esperar.duration; acc.esperar.time = (((e.tiempo || 0) + s * 7.3) % de + de) % de; acc.esperar.setEffectiveWeight(1 - w); }
+      var rumbo = e.rumbo || 0; raizP.rotation.y = -rumbo;
+      var t = e.tiempo || 0, dt = tPrev == null ? 0 : Math.max(0, Math.min(0.25, t - tPrev)); tPrev = t;
+      var dr = rumboPrev == null ? 0 : rumbo - rumboPrev; while (dr > Math.PI) dr -= 2 * Math.PI; while (dr < -Math.PI) dr += 2 * Math.PI; rumboPrev = rumbo;
+      var s = e.semilla || 0, v = e.velocidad || 0;
+      var anda = smooth(0, vCaminar * 0.45, v), corre = C.correr ? smooth(vCaminar * 1.35, Math.max(vCaminar * 1.9, vCorrer * 0.8), v) : 0;
+      // girar en el lugar: pasitos según el ángulo (medio paso por cada 90°)
+      var gira = dt > 0 ? Math.min(1, Math.abs(dr) / dt / 2.5) * (1 - anda) : 0;
+      giroAcum += Math.abs(dr) / (Math.PI / 2) * 0.5 * paso;
+      var quieto = 1 - Math.max(anda, gira * 0.6);
+      if (acc.caminar) { acc.caminar.time = ((((e.distancia || 0) + giroAcum) / paso + s * 0.37) % 1 + 1) % 1 * C.caminar.duration; acc.caminar.setEffectiveWeight(anda * (1 - corre) + gira * 0.6); }
+      if (acc.correr) { acc.correr.time = (((e.distancia || 0) / pasoC + s * 0.37) % 1 + 1) % 1 * C.correr.duration; acc.correr.setEffectiveWeight(anda * corre); }
+      var gesto = e.gesto && acc[e.gesto] ? e.gesto : null;
+      ["esperar", "hablar", "escuchar"].forEach(function (k) {
+        if (!acc[k]) return; var d = C[k].duration;
+        acc[k].time = ((t + s * 7.3) % d + d) % d;
+        acc[k].setEffectiveWeight((gesto ? k === gesto : k === "esperar") ? quieto : 0);
+      });
       mix.update(0);
+      // parpadeo: cada 3–6 s (según la semilla), 0,15 s
+      if (parpados.length) {
+        var per = 3 + s * 3, ph = ((t + s * 11) % per + per) % per, k = ph < 0.15 ? Math.sin(Math.PI * ph / 0.15) : 0;
+        parpados.forEach(function (p) { p.a.position.lerpVectors(p.desde, p.hasta, 0.8 * k); });
+      }
+      // postura (p. ej. el ladrón va encorvado): la columna se inclina hacia adelante
+      if (encorvado && columna) {
+        raizP.updateMatrixWorld(true); derecha.set(0, 0, 1).applyQuaternion(raizP.quaternion);
+        columna.parent.getWorldQuaternion(qPadre); qTmp.setFromAxisAngle(derecha, -encorvado * (1 - anda * 0.4));
+        var qc = qPadre.clone().invert(); columna.quaternion.premultiply(qc.multiply(qTmp).multiply(qPadre));
+      }
+      // mirada: la cabeza gira hacia quien mira (tope ±60°), suave
+      if (cabeza && cuello) {
+        var obj = 0;
+        if (e.mira) { var ang = Math.atan2(e.mira.z - (e.z || 0), e.mira.x - (e.x || 0)) - rumbo; while (ang > Math.PI) ang -= 2 * Math.PI; while (ang < -Math.PI) ang += 2 * Math.PI; if (Math.abs(ang) < 1.9) obj = Math.max(-1.05, Math.min(1.05, ang)); }
+        yawCabeza += (obj - yawCabeza) * Math.min(1, (dt || 0.016) * 5);
+        if (Math.abs(yawCabeza) > 0.002) {
+          raizP.updateMatrixWorld(true);
+          cuello.getWorldQuaternion(qPadre);   // giro en el eje vertical del mundo, aplicado en el espacio del padre de la cabeza
+          qTmp.setFromAxisAngle(eje, -yawCabeza); var qi = qPadre.clone().invert();
+          cabeza.quaternion.premultiply(qi.multiply(qTmp).multiply(qPadre));
+        }
+      }
     }
-    return { raiz: raizP, modelo: modelo, poner: poner, paso: paso, vCaminar: vCaminar, escala: esc, mezclador: mix };
+    return { raiz: raizP, modelo: modelo, poner: poner, paso: paso, vCaminar: vCaminar, vCorrer: vCorrer, escala: esc, mezclador: mix, hueso: hueso, genero: f.genero };
   }
 
-  M.Personas = { cargar: cargar, crear: crear, fuentes: fuentes, clips: clips, medirPaso: medirPaso };
+  M.Personas = { cargar: cargar, crear: crear, fuentes: fuentes, clips: clips, medirPaso: medirPaso, generoDe: generoDe };
 })(typeof window !== "undefined" ? window : globalThis);

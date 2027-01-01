@@ -7,6 +7,8 @@ Los originales de Rocketbox (.fbx y texturas .tga de 12 MB) **no se suben** al r
 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/microsoft-rocketbox rb
 cd rb && git sparse-checkout set --no-cone \
   "/Assets/Avatars/Adults/Male_Adult_17/" "/Assets/Avatars/Adults/Male_Adult_04/" "/Assets/Avatars/Adults/Male_Adult_08/" \
+  # fase 4: vecinos, niños, uniformes, ladrón y guía (la lista completa está en empaquetar.mjs, PERSONAS)
+  "/Assets/Avatars/Adults/Female_Adult_01/" "/Assets/Avatars/Children/Male_Child_01/" "/Assets/Avatars/Professions/Police_Male_01/" ... \
   "/Assets/Animations/all_animations_max_motextr_xy/m_walk_neutral_01.max.fbx" \
   "/Assets/Animations/all_animations_max_motextr_static/m_idle_neutral_01.max.fbx"
 
@@ -18,7 +20,7 @@ $B --binary --input rb/Assets/Animations/all_animations_max_motextr_xy/m_walk_ne
 $B --binary --input rb/Assets/Animations/all_animations_max_motextr_static/m_idle_neutral_01.max.fbx --output out/m_idle
 
 # 3. Texturas (Python 3 con Pillow y numpy): recolorea, borra logos, pelo con alfa, WebP 1024 px
-python3 texturas.py rb/Assets/Avatars/Adults tex
+python3 texturas.py rb/Assets/Avatars tex Male_Adult_17 Female_Adult_01 ...   # busca en Adults/, Children/, Professions/
 
 # 4. Meter las texturas en cada glb y adelgazar las animaciones
 node empaquetar.mjs out tex ../

@@ -159,37 +159,29 @@
       if (pedidos[nombre]) return; pedidos[nombre] = true;
       M.Personas.cargar(rutaModelos(), [nombre]).catch(function (e) { console.warn("No se pudo cargar el modelo " + nombre + ":", e); if (M.alFallarModelos) M.alFallarModelos(nombre); });
     }
-    var matFantasma = null;
-    function fantasmaMat() {
-      if (matFantasma) return matFantasma;
-      matFantasma = new THREE.MeshStandardMaterial({ color: "#9FE8F4", emissive: "#3FB8E0", emissiveIntensity: 0.9, roughness: 0.3, transparent: true, opacity: 0.42, depthWrite: false });
-      matFantasma.onBeforeCompile = function (sh) {   // borde más brillante (efecto de presencia): fresnel
-        sh.fragmentShader = sh.fragmentShader.replace("#include <opaque_fragment>",
-          "float fr = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 2.0);\n outgoingLight += vec3(0.35, 0.8, 1.0) * fr * 1.4; diffuseColor.a = clamp(diffuseColor.a + fr * 0.5, 0.0, 1.0);\n#include <opaque_fragment>");
-      };
-      matFantasma.customProgramCacheKey = function () { return "fantasma"; };
-      return matFantasma;
-    }
     var geoAro = new THREE.RingGeometry(2.4, 3.1, 32); geoAro.rotateX(-Math.PI / 2); var aros = {};
     function matAro(c) { return aros[c] || (aros[c] = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.75, depthWrite: false })); }
     function nuevaPersona(nombre, a, ficha) {
-      var p = M.Personas.crear(nombre, { alto: ficha.alto });
+      var p = M.Personas.crear(nombre, { alto: ficha.alto, tinte: ficha.tinte, fuerzaTinte: ficha.fuerzaTinte, encorvado: ficha.encorvado });
       if (M.Reparto && M.Reparto.vestir) M.Reparto.vestir(p, ficha, a);
-      if (a.fantasma) p.modelo.traverse(function (o) { if (o.isMesh) { o.material = fantasmaMat(); o.castShadow = false; o.receiveShadow = false; } });
-      var s = R.sombraContacto(1.5); if (a.fantasma) s.visible = false;   // el guía no deja sombra
+      p.raiz.userData.actor = String(a.id); p.raiz.userData.espiritu = !!ficha.espiritu;
+      var s = R.sombraContacto(1.5); if (ficha.espiritu) s.visible = false;   // el guía no deja sombra
       p.raiz.add(s);
       escena.add(p.raiz);
-      return { p: p, nombre: nombre, fantasma: !!a.fantasma, firma: ficha.firma, sombra: s, dist: 0, vel: 0, px: null, pz: null, rumbo: 0, aro: null };
+      return { p: p, nombre: nombre, fantasma: !!ficha.espiritu, firma: ficha.firma, sombra: s, dist: 0, vel: 0, px: null, pz: null, rumbo: 0, aro: null };
     }
     function quitar(g) { escena.remove(g.p.raiz); g.p.mezclador.stopAllAction(); g.p.mezclador.uncacheRoot(g.p.modelo); }
     var vistos = 0;
     function ponerActores(lista, dt) {
       var vivos = {}; dt = dt || 0.016; vistos = 0;
-      lista.forEach(function (a) {
-        var ficha = M.Reparto ? M.Reparto.ficha(a) : { modelo: "Male_Adult_08", alto: 7.6 * (a.escala || 1), firma: "" };
+      var fichas = lista.map(function (a) { return M.Reparto ? M.Reparto.ficha(a) : { id: a.id, modelo: "Male_Adult_08", alto: 7.6 * (a.escala || 1), firma: "" }; });
+      if (M.Reparto) M.Reparto.distinguir(fichas);   // nunca dos personas iguales juntas
+      var yo = null; lista.forEach(function (a) { if (a.id === "yo") yo = a; });
+      lista.forEach(function (a, ia) {
+        var ficha = fichas[ia];
         if (!M.Personas.fuentes[ficha.modelo]) { pedir(ficha.modelo); return; }
         var g = gente[a.id];
-        if (g && (g.nombre !== ficha.modelo || g.fantasma !== !!a.fantasma || g.firma !== ficha.firma)) { quitar(g); g = null; }
+        if (g && (g.nombre !== ficha.modelo || g.firma !== ficha.firma)) { quitar(g); g = null; }
         if (!g) g = gente[a.id] = nuevaPersona(ficha.modelo, a, ficha);
         var x = a.x, z = a.y, mov = g.px == null ? 0 : Math.hypot(x - g.px, z - g.pz), obj = null;
         if (mov > 30) mov = 0;   // saltó (cambio de lugar): no es caminar
@@ -201,8 +193,12 @@
         var anda = a.anda != null ? a.anda : mov > 0.01;
         g.dist += mov; g.vel += ((anda ? mov / Math.max(dt, 1e-3) : 0) - g.vel) * Math.min(1, dt * 8);
         var y = (a.alto || 0) + (K.alturaSuelo ? K.alturaSuelo(x, z) : 0);
-        g.p.poner({ x: x, y: y, z: z, rumbo: g.rumbo, distancia: g.dist, velocidad: anda ? Math.max(g.vel, a.fase != null && mov > 0.01 ? g.p.vCaminar * 0.6 : 0) : 0, tiempo: tReloj, semilla: ficha.semilla || 0, vuela: a.vuela });
-        g.sombra.visible = !a.fantasma && (a.alto || 0) < 1; g.sombra.position.y = 0.04 - (a.alto || 0);
+        // mirada: quien está cerca del jugador lo mira (si lo tiene más o menos de frente); a.mira la fija el juego
+        var mira = a.mira || null;
+        if (!mira && yo && a !== yo && !ficha.espiritu) { var dyo = Math.hypot(yo.x - x, yo.y - z); if (dyo < 34 && dyo > 2) mira = { x: yo.x, y: 6, z: yo.y }; }
+        g.p.poner({ x: x, y: y, z: z, rumbo: g.rumbo, distancia: g.dist, velocidad: anda ? Math.max(g.vel, a.fase != null && mov > 0.01 ? g.p.vCaminar * 0.6 : 0) : 0, tiempo: tReloj, semilla: ficha.semilla || 0,
+          gesto: a.gesto || null, mira: mira });
+        g.sombra.visible = !ficha.espiritu && (a.alto || 0) < 1; g.sombra.position.y = 0.04 - (a.alto || 0);
         if (a.aro) {
           if (!g.aro) { g.aro = new THREE.Mesh(geoAro, matAro(a.aro)); g.aro.renderOrder = 1; g.p.raiz.add(g.aro); }
           g.aro.material = matAro(a.aro); g.aro.visible = true; g.aro.position.y = 0.15;

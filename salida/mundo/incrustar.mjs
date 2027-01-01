@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const ORDEN = ["config.js", "reloj.js", "sol.js", "camaras3d.js", "luz.js", "sombras.js", "noche.js", "estaciones.js", "clima.js", "humedad.js", "kit3d.js", "escena3d.js", "etapas3d.js", "texturas.js", "realista.js", "ambiente.js", "personas3d.js", "reparto.js", "kitreal.js", "ciudadreal.js", "panel.js"];   // config primero: los demás lo leen
+const ORDEN = ["config.js", "reloj.js", "sol.js", "camaras3d.js", "luz.js", "sombras.js", "noche.js", "estaciones.js", "clima.js", "humedad.js", "kit3d.js", "escena3d.js", "etapas3d.js", "texturas.js", "realista.js", "ambiente.js", "personas3d.js", "reparto.js", "retrato.js", "kitreal.js", "ciudadreal.js", "panel.js"];   // config primero: los demás lo leen
 const VENDOR = ["vendor/three.min.js"];                                                         // three.js (MIT), en su propio <script>
 const html = join(aqui, "..", "index.html");
 
