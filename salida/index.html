@@ -67,7 +67,10 @@ select.btn { padding: 5px 8px; }
 .canvasbox { position: relative; background: var(--ground); }
 canvas.vc { display: block; width: 100%; height: 420px; touch-action: none; }
 @media (max-width: 640px) { canvas.vc { height: 400px; } }
-.subs { position: absolute; left: 10px; right: 10px; bottom: 10px; display: grid; gap: 4px; pointer-events: none; }
+.subs { position: absolute; left: 10px; right: 10px; bottom: calc(var(--pie, 0px) + 10px); display: grid; gap: 4px; pointer-events: none; }
+/* La franja de abajo del lienzo (cámara y ayuda de teclas) es de ellas: los subtítulos van encima */
+.ayudaBtn { position: absolute; right: 10px; bottom: 8px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #1A1A2E; background: #FAF0D7; color: #1A1A2E; font: 700 14px var(--f-mono, monospace); cursor: pointer; padding: 0; z-index: 3; }
+.ayudaBtn[hidden] { display: none; }
 .sub { background: rgba(10, 12, 30, .82); border-radius: 8px; padding: 6px 10px; font-size: 14px; width: fit-content; max-width: 100%; }
 .sub.g { border-left: 3px solid var(--cyan); }
 .sub.s { border-left: 3px solid var(--amber); }
@@ -9912,6 +9915,30 @@ void main() {
   //  Entrada: teclado y mando
   // =========================================================
   var keys = {};
+  // ── Ayuda de teclas: se ve hasta que el jugador se mueve un rato; el botón «?» la vuelve a mostrar ──
+  //  Vive en la franja de abajo del lienzo (junto al nombre de la cámara); los subtítulos suben por encima
+  //  de esa franja (--pie), así nunca se tapan entre sí.
+  var AYUDA = { oculta: false, movido: 0, desde: 0 };
+  try { AYUDA.oculta = localStorage.getItem("salida.ayudaOculta") === "1"; } catch (e) {}
+  function moviendo(dt) {   // se llama en cada cuadro con la entrada del jugador
+    if (AYUDA.oculta) return;
+    AYUDA.movido += dt;
+    if (AYUDA.movido > 1.5) { AYUDA.oculta = true; try { localStorage.setItem("salida.ayudaOculta", "1"); } catch (e) {} }
+  }
+  function mostrarAyuda() { AYUDA.oculta = false; AYUDA.movido = 0; try { localStorage.removeItem("salida.ayudaOculta"); } catch (e) {} }
+  function ayudaTeclas(c, w, h, textos, sinCamara) {
+    var caja = c.canvas.parentNode, t = textos && !AYUDA.oculta ? textos[matchMedia("(pointer:coarse)").matches ? 1 : 0] : null, pie = sinCamara ? 0 : 36, aw = 0;
+    if (t) {
+      c.font = "700 12px Atkinson Hyperlegible, sans-serif"; aw = c.measureText(t).width;
+      var etiqueta = 250;   // ancho aprox. del nombre de la cámara, a la izquierda
+      if (w - aw - 20 > etiqueta + 24) tagLabel(c, w - aw - 20, h - 14, t, "#FAF0D7");
+      else { tagLabel(c, 14, h - 42, t, "#FAF0D7"); pie = 64; }
+    }
+    var v = pie + "px"; if (caja.style.getPropertyValue("--pie") !== v) caja.style.setProperty("--pie", v);
+    var b = caja.querySelector(".ayudaBtn");
+    if (!b) { b = document.createElement("button"); b.className = "ayudaBtn"; b.type = "button"; b.textContent = "?"; b.title = "Ver los controles"; b.setAttribute("aria-label", "Ver los controles"); b.addEventListener("click", function (e) { e.stopPropagation(); mostrarAyuda(); }); caja.appendChild(b); }
+    var oc = !(textos && AYUDA.oculta); if (b.hidden !== oc) b.hidden = oc;
+  }
   function typing() { var a = document.activeElement; return a && (a.tagName === "INPUT" || a.tagName === "SELECT" || a.tagName === "TEXTAREA"); }
   window.addEventListener("keydown", function (e) {
     if (typing()) return;
@@ -11202,11 +11229,12 @@ void main() {
   //    (retrato con engranajes · la escena · por encima del hombro o lo que ve el guía · el mapa) ──
   var LAMINA = {};
   function ahoraSeg() { return (typeof performance !== "undefined" ? performance.now() : Date.now()) / 1000; }
-  function lamina(c, w, h, clave, vinetas) {
-    var m = 8, gut = 8, grid = w < 560, cols = grid ? 2 : 4, rows = grid ? 2 : 1;
+  function lamina(c, w, h, clave, vinetas, cine) {
+    // cine = tomas de película (estilo realista): fondo negro, sin bordes de tinta, franjas de cine y rótulo de claqueta
+    var m = cine ? 6 : 8, gut = cine ? 6 : 8, grid = w < 560, cols = grid ? 2 : 4, rows = grid ? 2 : 1;
     var pw = (w - m * 2 - gut * (cols - 1)) / cols, ph = (h - m * 2 - gut * (rows - 1)) / rows, t = ahoraSeg();
-    c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = "#CFCAC4"; c.fillRect(0, 0, w, h);
-    var rs = rngFrom(42); c.fillStyle = "rgba(40,30,25,.35)"; for (var i = 0; i < 160; i++) { c.beginPath(); c.arc(rs() * w, rs() * h, rs() * 1.6, 0, 7); c.fill(); }
+    c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = cine ? "#0A0A0C" : "#CFCAC4"; c.fillRect(0, 0, w, h);
+    var rs = rngFrom(42); if (!cine) { c.fillStyle = "rgba(40,30,25,.35)"; for (var i = 0; i < 160; i++) { c.beginPath(); c.arc(rs() * w, rs() * h, rs() * 1.6, 0, 7); c.fill(); } }
     vinetas.forEach(function (v, n) {
       var x = m + (n % cols) * (pw + gut), y = m + Math.floor(n / cols) * (ph + gut), id = clave + n;
       var cc = LAMINA[id] || (LAMINA[id] = { cv: document.createElement("canvas"), t: -9 });
@@ -11216,11 +11244,19 @@ void main() {
         var oc = cc.cv.getContext("2d");
         oc.setTransform(1, 0, 0, 1, 0, 0); oc.clearRect(0, 0, bw, bh); oc.setTransform(DPR, 0, 0, DPR, 0, 0);
         oc.save(); v.dibujar(oc, pw, ph); oc.restore(); oc.setTransform(DPR, 0, 0, DPR, 0, 0);
-        if (v.rotulo) tagLabel(oc, 14, ph - 12, typeof v.rotulo === "function" ? v.rotulo() : v.rotulo, "#E9DCC0");
+        var rot = v.rotulo ? (typeof v.rotulo === "function" ? v.rotulo() : v.rotulo) : "";
+        if (cine) {
+          var fr = Math.round(Math.min(ph * 0.07, Math.max(0, (ph - pw / 2.39) / 2)) + 8);   // franjas negras de cine (sin tapar la acción)
+          var vg = oc.createRadialGradient(pw / 2, ph / 2, Math.min(pw, ph) * 0.35, pw / 2, ph / 2, Math.max(pw, ph) * 0.75);
+          vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.35)"); oc.fillStyle = vg; oc.fillRect(0, 0, pw, ph);
+          oc.fillStyle = "#000"; oc.fillRect(0, 0, pw, fr); oc.fillRect(0, ph - fr, pw, fr);
+          oc.font = "600 10px Atkinson Hyperlegible, sans-serif"; oc.fillStyle = "rgba(235,228,210,.85)"; oc.textBaseline = "middle";
+          oc.fillText("TOMA " + (n + 1) + (rot ? "  ·  " + rot.toUpperCase() : ""), 10, fr > 14 ? ph - fr / 2 : ph - 12);
+        } else if (rot) tagLabel(oc, 14, ph - 12, rot, "#E9DCC0");
         cc.t = t;
       }
       c.setTransform(DPR, 0, 0, DPR, 0, 0); c.drawImage(cc.cv, x, y, pw, ph);
-      c.strokeStyle = OUTL; c.lineWidth = 3.5; c.strokeRect(x, y, pw, ph);
+      if (!cine) { c.strokeStyle = OUTL; c.lineWidth = 3.5; c.strokeRect(x, y, pw, ph); }
     });
   }
   // Fondo del retrato por etapa: [pared, engranaje 1, reloj, engranaje 2]
@@ -11422,21 +11458,28 @@ void main() {
     return { x: m.x, y: m.y, rumbo: r };
   }
   function bloq3D(x, y) { return blocked(x, y, 2.5); }
-  function vista3D(c, w, h, who) {
-    var esc = escena3D(who === "g" ? "g" : "j"), modo = who === "g" ? G.cam3G : G.cam3P, dt = Math.min(0.1, G.rt - (M3.act[who] || G.rt)) || 0.016;
+  // Vista lateral (la antigua «2D»): toma de costado del 3D realista, mirando hacia el mismo lado que el dibujo
+  var MIRA_ANG = { N: -Math.PI / 2, S: Math.PI / 2, E: 0, O: Math.PI };
+  function focoLateral(who) {
+    var m = who === "g" ? G.gd : G.pl, d = sideDir(who === "g" ? G.dirG : G.dirP, m);
+    return { x: m.x, y: m.y, rumbo: MIRA_ANG[d] - Math.PI / 2 };   // la cámara de costado mira 90° a la derecha del rumbo
+  }
+  function lateral3D(who) { return realista3D() && motor3D() && !M3_FALLO && (who === "g" ? G.gd.connected && G.viewG === "lateral" : G.viewP === "lateral"); }
+  function vista3D(c, w, h, who, forzado) {
+    var esc = escena3D(who === "g" ? "g" : "j"), modo = forzado || (who === "g" ? G.cam3G : G.cam3P), dt = Math.min(0.1, G.rt - (M3.act[who] || G.rt)) || 0.016;
     M3.act[who] = G.rt;
     luz3D();
     esc.ponerActores(actores3D(who, who === "g" && modo === "arriba" ? G.gd : G.pl), dt);
     var tg = currentTarget();
     esc.ponerExtras({ t: G.rt, objetivo: tg ? tg.b.door : null, escudo: G.rt < G.pl.shieldUntil ? G.pl : null });
     if (modo === "comic") { comic3D(c, w, h, who, esc); return; }
-    var cam = Mundo.Camaras3D.colocar(who === "g" && modo === "arriba" ? "vigia" : modo, foco3D(who, modo), bloq3D);
+    var cam = Mundo.Camaras3D.colocar(who === "g" && modo === "arriba" ? "vigia" : modo, forzado === "lateral" ? focoLateral(who) : foco3D(who, modo), bloq3D);
     c.setTransform(DPR, 0, 0, DPR, 0, 0);
     pintar3D(c, 0, 0, w, h, esc, cam);
     if (who === "p" && G.rt < G.pl.fogUntil) { var gf = c.createRadialGradient(w / 2, h * 0.6, 40, w / 2, h * 0.6, Math.max(w, h) * 0.6); gf.addColorStop(0, "rgba(60,10,25,0)"); gf.addColorStop(1, "rgba(60,10,25,.95)"); c.fillStyle = gf; c.fillRect(0, 0, w, h); }
     var nombres = { detras: "Cámara detrás", hombro: "Por encima del hombro", lateral: "De costado", arriba: "Desde arriba" };
     tagLabel(c, 14, h - 14, nombres[modo] + " · mirando al " + Mundo.Camaras3D.cardinal(cam), "#E9DCC0");
-    if (who === "p" && camaraDetras()) { var ayuda = matchMedia("(pointer:coarse)").matches ? "Arrastra: arriba avanza, lados giran" : "W avanza · A/D giran · S atrás"; c.font = "700 12px Atkinson Hyperlegible, sans-serif"; var aw = c.measureText(ayuda).width; if (w > 560) tagLabel(c, w - aw - 20, h - 14, ayuda, "#FAF0D7"); else tagLabel(c, 14, h - 42, ayuda, "#FAF0D7"); }
+    if (who === "p") ayudaTeclas(c, w, h, camaraDetras() ? AYUDA_TANQUE : null); else ayudaTeclas(c, w, h, null, true);
   }
   // Lámina cómic en 3D: cada viñeta es otra perspectiva de la misma escena
   function comic3D(c, w, h, who, esc) {
@@ -11446,7 +11489,7 @@ void main() {
       { dibujar: function (o, pw, ph) { pintar3D(o, 0, 0, pw, ph, esc, f("detras")); }, rotulo: "Detrás" },
       { dibujar: function (o, pw, ph) { pintar3D(o, 0, 0, pw, ph, esc, f("hombro")); }, rotulo: "Por el hombro", cada: 0.08 },
       { dibujar: function (o, pw, ph) { pintar3D(o, 0, 0, pw, ph, esc, f("arriba")); }, rotulo: "Plano general", cada: 0.25 }
-    ]);
+    ], realista3D());
   }
 
   // =========================================================
@@ -11653,7 +11696,7 @@ void main() {
     if (modo === "comic") {
       lamina(c, w, h, "c3" + k, E.vinetas().map(function (v) {
         return { rotulo: v[1], cada: v[2], dibujar: v[3] || function (o, pw, ph) { toma3D(k, esc, v[0], o, pw, ph, 0.05, v[0] === "detras"); } };
-      }));
+      }), realista3D());
       return true;
     }
     var cam;
@@ -11666,8 +11709,7 @@ void main() {
     } else cam = toma3D(k, esc, modo, c, w, h, dt, true);
     c.setTransform(DPR, 0, 0, DPR, 0, 0);
     tagLabel(c, 14, h - 14, (E.nombres[modo] || "3D") + " · mirando al " + Mundo.Camaras3D.cardinal(cam), "#E9DCC0");
-    var ay = E.ayuda(modo);
-    if (ay) { var t = ay[matchMedia("(pointer:coarse)").matches ? 1 : 0]; c.font = "700 12px Atkinson Hyperlegible, sans-serif"; var aw = c.measureText(t).width; if (w > 620) tagLabel(c, w - aw - 20, h - 14, t, "#FAF0D7"); else tagLabel(c, 14, h - 42, t, "#FAF0D7"); }
+    ayudaTeclas(c, w, h, E.ayuda(modo));
     return true;
   }
   function render() {
@@ -11684,16 +11726,19 @@ void main() {
       if (G.rt < G.pl.fogUntil) { c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = "rgba(60,10,25,.8)"; c.fillRect(0, 0, w, h); }
     } else if (G.viewP === "pano") {
       renderIso(c, w, h, G.rotP, G.zoomP, G.pl, false);
+    } else if (lateral3D("p") && escena3D("j")) {
+      vista3D(c, w, h, "p", "lateral");
     } else {
       renderSide(c, w, h, G.pl, false, G.dirP);
       if (G.viewP === "primer") closeUp(c, w, h);
     }
     // Guía (en 3D se redibuja a 12 cuadros por segundo: ahorra batería y va fluido en el celular)
     c = CTX.g; cv = CV.g; w = cv._w; h = cv._h;
-    if (G.gd.connected && G.viewG === "3d" && M3) { var ahora = performance.now(); if (ahora - (M3.ultG || 0) < 83) return; M3.ultG = ahora; }
+    if (G.gd.connected && (G.viewG === "3d" || lateral3D("g")) && M3) { var ahora = performance.now(); if (ahora - (M3.ultG || 0) < 83) return; M3.ultG = ahora; }
     c.setTransform(DPR, 0, 0, DPR, 0, 0); c.clearRect(0, 0, w, h);
     if (G.gd.connected && G.viewG === "3d" && escena3D("g")) vista3D(c, w, h, "g");
     else if (G.gd.connected && (G.viewG === "comic" || G.viewG === "3d")) comicView(c, w, h, "g");
+    else if (lateral3D("g") && escena3D("g")) vista3D(c, w, h, "g", "lateral");
     else if (G.gd.connected && G.viewG === "lateral") renderSide(c, w, h, G.gd, true, G.dirG);
     else if (G.gd.connected && G.viewG === "panoramica") renderIso(c, w, h, G.rotG, G.zoomG, G.gd, true);
     else if (G.gd.connected) {
@@ -13060,6 +13105,7 @@ void main() {
     var dt = last ? Math.min(0.05, (ts - last) / 1000) : 0;
     DT_REAL = last ? Math.min(0.5, (ts - last) / 1000) : 0; last = ts;   // el reloj del mundo usa el tiempo real (aunque el equipo dé pocos cuadros)
     PRUEBA.tick(DT_REAL);
+    if (G.started && !G.paused && (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].some(function (k) { return keys[k]; }) || (TOQUE.on && Math.hypot(TOQUE.x, TOQUE.y) > 0.2))) moviendo(DT_REAL);
     if (G.mode === "gob") {
       if (!G.paused) updateGob(dt);
       renderCanal(ts);
@@ -13090,7 +13136,7 @@ void main() {
   }
   renderActive();
   requestAnimationFrame(frame);
-  window.__salida = G; window.__reloj = RELOJ; window.__m3 = function () { return M3; }; window.__plaza = PLAZA; window.__canal = { y: CANAL_Y, vx: VX, hy: HY }; // para pruebas
+  window.__salida = G; window.__npcs = NPCS; window.__reloj = RELOJ; window.__m3 = function () { return M3; }; window.__plaza = PLAZA; window.__canal = { y: CANAL_Y, vx: VX, hy: HY }; // para pruebas
   window.__salidaT = { gobFinale: gobFinale, startRule: startRule, nextCrisis: nextCrisis, resolveCrisis: resolveCrisis, captorDecides: captorDecides, supervisor: supervisor, treason: treason, ndPct: ndPct, ndDom: ndDom };
 })();
 </script>
