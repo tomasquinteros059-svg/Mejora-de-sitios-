@@ -2,7 +2,7 @@
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Login con símbolos</title>
-<meta name="claude:search" content="Prototipo de login con un teclado de símbolos, donde cada letra equivale a un signo. Se elige una de cuatro secciones, se crea o escribe su clave de signos y se abre con un permiso temporal que solo sirve para esa sección. Incluye un traductor de letras a signos. Fondo amarillo con teclas blancas, parecido a una cerradura con teclado.">
+<meta name="claude:search" content="Simulación de un hacker que ya entró por una brecha y se topa con una segunda puerta. Se elige la brecha, se ve el contenido cifrado y escrito en signos, y una bandeja con teclado de símbolos pide la clave para leerlo. Incluye un traductor de letras a signos. Fondo amarillo con teclas blancas, parecido a una cerradura con teclado.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;700&family=Noto+Sans+Math&display=swap">
 <style>
 :root{--bg:#f7c81e;--ink:#17130a;--key:#fff;--hot:#c22a12;--deep:#17130a}
@@ -14,13 +14,8 @@ h2{font-size:24px;line-height:1.15;margin:0 0 8px}
 p{margin:0 0 12px;max-width:65ch}
 button{font:inherit;color:inherit;cursor:pointer;min-height:44px;border:2px solid var(--ink);background:var(--key);border-radius:8px;padding:8px 14px}
 button:disabled{opacity:.45;cursor:default}
-button:focus-visible,input:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
 .main{background:var(--hot);color:#fff;font-weight:700}
-#doors{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:20px 0 12px}
-#doors button{text-align:left;line-height:1.25;padding:10px 12px}
-#doors b{display:block;font-size:17px}
-#doors span{font-size:14px}
-#doors [aria-pressed=true]{background:var(--deep);color:#fff}
 #lock{background:var(--deep);color:#fff;border-radius:16px;padding:18px}
 #lock button{color:var(--ink);border-color:transparent}
 #lock .main{color:#fff}
@@ -32,185 +27,119 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--hot);outline-of
 #keys b{display:block;font-size:25px}
 #keys span{font-size:14px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
-#open{background:#fff;color:var(--ink);border-radius:8px;padding:16px}
-#open button{border-color:var(--ink)}
-#open ul{margin:0 0 12px;padding-left:20px}
-pre{background:#f1eee6;border-radius:6px;padding:10px;margin:0 0 12px;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px;margin-top:36px}
 label{display:block;font-weight:700;margin-bottom:4px}
-input{width:100%;font:inherit;min-height:48px;padding:8px 12px;border:2px solid var(--ink);border-radius:8px;background:#fff;color:var(--ink)}
+input,select{width:100%;font:inherit;min-height:48px;padding:8px 12px;border:2px solid var(--ink);border-radius:8px;background:#fff;color:var(--ink)}
 output{display:block;font-size:24px;min-height:44px;margin:6px 0 16px;overflow-wrap:anywhere}
-@media(max-width:640px){#doors,.two{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:minmax(0,1fr)}#keys{grid-template-columns:repeat(6,minmax(0,1fr))}#lock{padding:14px}}
-[hidden]{display:none!important}
+#pick{margin:20px 0 16px}
+.signs{background:#332c1b;color:#f7c81e;border-radius:8px;padding:12px 14px;margin:0 0 18px;max-height:132px;overflow-y:auto;overflow-wrap:anywhere;line-height:1.5;font-size:16px}
+#txt{background:#fff;color:var(--ink);border-radius:8px;padding:16px;white-space:pre-wrap;font-size:19px;margin:0 0 14px}
+#note{margin:14px 0 0}
+#hint{background:none;color:#fff!important;border:2px solid #fff!important;margin-top:14px}
+summary{cursor:pointer;min-height:44px;padding:10px 0;font-weight:700}
+.row{align-items:center}
+#all{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 36px}
+#all b{display:block;font-size:18px}
+#all li{border-top:2px solid var(--ink);padding-top:10px}
+@media(max-width:640px){.two,#all{grid-template-columns:minmax(0,1fr)}#keys{grid-template-columns:repeat(6,minmax(0,1fr))}#lock{padding:14px}}
 </style></head><body>
 <main>
-<h1>Login con símbolos</h1>
-<p>Cada sección tiene su propia clave. Abrir una no abre las demás.</p>
-<div id="doors" role="group" aria-label="Secciones"></div>
+<h1>El hacker entró. Falta la clave.</h1>
+<p>Cada brecha termina en una bandeja cerrada, con una clave distinta.</p>
+<div id="pick"><label for="by">El hacker entró por</label><select id="by"></select></div>
 <section id="lock" aria-labelledby="lt">
   <h2 id="lt"></h2>
   <div id="closed">
-    <div id="screen" aria-live="off"></div>
-    <p id="msg" role="status"></p>
-    <div id="keys" role="group" aria-label="Teclado de símbolos"></div>
-    <div class="row">
-      <button class="main" id="go"></button>
-      <button id="del">Borrar signo</button>
-      <button id="clr">Vaciar</button>
-      <button id="eye" aria-pressed="false">Mostrar signos</button>
-    </div>
+    <p>Esto es lo que ve sin la clave:</p>
+    <div class="signs" id="sealed" tabindex="0" aria-label="Contenido cifrado en signos"></div>
+    <div id="tray"></div>
+    <button id="hint">Soy el dueño: ver la clave de prueba</button>
   </div>
-  <div id="open" hidden></div>
+  <div id="open" hidden><div id="txt"></div><p id="left"></p><button class="main" id="out">Cerrar bandeja</button></div>
+  <p id="note"></p>
 </section>
+<details><summary>Ver el código de la bandeja, escrito en signos</summary><div class="signs" id="code" tabindex="0"></div><p>Esto disfraza el código, pero no es un secreto: el navegador tiene que traducirlo para mostrarlo. Lo que detiene al hacker es el contenido cifrado de arriba.</p></details>
 <div class="two">
   <section>
     <h2>Traductor</h2>
     <label for="plain">De letras a signos</label>
-    <input id="plain" autocomplete="off" value="hola mundo">
-    <output id="coded" for="plain"></output>
+    <input id="plain" autocomplete="off" value="hola mundo"><output id="coded" for="plain"></output>
     <label for="signs">De signos a letras</label>
-    <input id="signs" autocomplete="off" value="#™@₡">
-    <output id="back" for="signs"></output>
+    <input id="signs" autocomplete="off" value="¥€¢"><output id="back" for="signs"></output>
   </section>
   <section>
-    <h2>Dos signos están repetidos</h2>
-    <p><b>#</b> vale r y w. <b>@</b> vale s y x. Por eso «rosa» y «woxa» dan la misma clave, y al traducir de vuelta no se sabe cuál era.</p>
-    <h2>Qué protege la clave</h2>
-    <p>Los signos son la forma de escribirla. La protección viene de guardarla irreconocible, limitar los intentos y dar permisos que vencen.</p>
-    <p>Esto es una demostración: todo queda en este navegador. No uses una clave real.</p>
-    <button id="reset">Borrar todas las claves de prueba</button>
+    <h2>Por qué no puede leerlo</h2>
+    <p>El contenido está cifrado con AES-256, y la llave sale de la clave de signos. No hay una contraseña guardada que robar.</p>
+    <p>Si copia el archivo y prueba claves por su cuenta, el límite de intentos no lo frena. Por eso la clave debe ser larga: mínimo 12 signos.</p>
+    <p>Los datos y las claves de esta página son de ejemplo.</p>
   </section>
 </div>
+<section style="margin-top:36px"><h2>Qué falta cubrir en cada brecha</h2><ul id="all"></ul></section>
 </main>
-<script src="simbolos.js"></script>
+<script src="simbolos.js"></script><script src="boveda.js"></script><script src="bovedas.js"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
-const MIN = 12, DISTINTOS = 6, INTENTOS = 5, DURA = 120, VUELTAS = 600000, STORE = "login-simbolos-v1";
-const SECCIONES = [
-  { id: "pedidos", n: "Pedidos", puede: ["Ver pedidos", "Cambiar el estado de un pedido"] },
-  { id: "mensajes", n: "Mensajes", puede: ["Leer mensajes", "Responder a un cliente"] },
-  { id: "pagos", n: "Pagos", puede: ["Ver pagos", "Aprobar un pago"], critica: true },
-  { id: "admin", n: "Administración", puede: ["Crear usuarios", "Cambiar permisos"], critica: true }
-];
-const EJEMPLO = "abrirpedidos";
-const enc = new TextEncoder();
-let datos = {}, actual = SECCIONES[0], clave = [], primera = null, ver = false, ocupado = false, aviso = "";
-const permisos = {};
-try { datos = JSON.parse(localStorage.getItem(STORE)) || {}; } catch {}
-const guardar = () => { try { localStorage.setItem(STORE, JSON.stringify(datos)); } catch {} };
-const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)));
-const de64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const INTENTOS = 5, DURA = 60, STORE = "login-simbolos-v2";
+let estado = {}, b = BRECHAS[0], clave = [], ver = false, ocupado = false, aviso = "", cierra = 0;
+try { estado = JSON.parse(localStorage.getItem(STORE)) || {}; } catch {}
+const guardar = () => { try { localStorage.setItem(STORE, JSON.stringify(estado)); } catch {} };
+const espera = () => Math.max(0, Math.ceil(((estado[b.id]?.hasta || 0) - Date.now()) / 1000));
 
-// La clave nunca se guarda: solo su huella lenta, con una sal distinta por sección.
-async function huella(signos, sal) {
-  const k = await crypto.subtle.importKey("raw", enc.encode(signos), "PBKDF2", false, ["deriveBits"]);
-  return b64(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: sal, iterations: VUELTAS }, k, 256));
+// La bandeja que pide la clave está guardada en signos y se traduce aquí.
+$("tray").innerHTML = Boveda.decodificar(BANDEJA);
+$("code").textContent = BANDEJA;
+for (const [l, x] of Object.entries(IGUALDADES)) {
+  const k = document.createElement("button"), s = document.createElement("b"), t = document.createElement("span");
+  s.textContent = x; t.textContent = l; k.dataset.l = l; k.setAttribute("aria-label", l); k.append(s, t); $("keys").append(k);
 }
-async function crearClave(id, signos) {
-  const sal = crypto.getRandomValues(new Uint8Array(16));
-  datos[id] = { sal: b64(sal), huella: await huella(signos, sal), fallos: 0, hasta: 0 };
-  guardar();
-}
-// Permiso firmado: dice para qué sección sirve y cuándo vence.
-const firmador = crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-async function darPermiso(s) {
-  const cuerpo = JSON.stringify({ seccion: s.id, puede: s.puede, vence: Date.now() + DURA * 1000 });
-  return { cuerpo, firma: b64(await crypto.subtle.sign("HMAC", await firmador, enc.encode(cuerpo))) };
-}
-async function revisar(p, id) {
-  if (!await crypto.subtle.verify("HMAC", await firmador, de64(p.firma), enc.encode(p.cuerpo))) return "la firma no es válida";
-  const c = JSON.parse(p.cuerpo);
-  if (c.vence < Date.now()) return "el permiso venció";
-  if (c.seccion !== id) return "el permiso es solo para " + SECCIONES.find(s => s.id === c.seccion).n;
-  return "";
-}
-const queda = id => permisos[id] ? Math.max(0, Math.ceil((JSON.parse(permisos[id].cuerpo).vence - Date.now()) / 1000)) : 0;
-const espera = id => Math.max(0, Math.ceil(((datos[id]?.hasta || 0) - Date.now()) / 1000));
-const reloj = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+for (const x of BRECHAS) $("by").add(new Option(x.por, x.id));
+$("all").innerHTML = BRECHAS.map(x => `<li><b>${x.por}</b>${x.falta}</li>`).join("");
 
-function puertas() {
-  for (const s of SECCIONES) {
-    const q = queda(s.id), b = $("d-" + s.id), t = q ? "Abierta " + reloj(q) : espera(s.id) ? "Bloqueada" : datos[s.id] ? "Cerrada" : "Sin clave";
-    b.setAttribute("aria-pressed", s === actual); b.lastChild.textContent = t;
-  }
-}
 function pintar() {
-  const s = actual, nueva = !datos[s.id], esp = espera(s.id), abierta = queda(s.id) > 0;
-  puertas();
-  $("closed").hidden = abierta; $("open").hidden = !abierta;
-  $("lt").textContent = abierta ? s.n + ": abierta" : nueva ? (primera ? "Repite la clave de " : "Crea la clave de ") + s.n : "Entrar a " + s.n;
+  const abierta = cierra > 0, esp = espera();
+  $("lt").textContent = !b.sellado ? "Sin bandeja" : b.halla + (abierta ? ": abierta" : ": cerrada");
+  $("closed").hidden = abierta || !b.sellado; $("open").hidden = !abierta;
+  $("note").textContent = b.sellado ? "" : b.falta; $("note").hidden = !!b.sellado;
+  $("sealed").textContent = b.sellado || "";
   $("screen").textContent = ver ? clave.join("") : "•".repeat(clave.length);
-  $("screen").setAttribute("aria-label", clave.length + " signos escritos");
-  const ayuda = nueva ? (primera ? "Escríbela otra vez para confirmar." : `Mínimo ${MIN} signos, con ${DISTINTOS} distintos. Llevas ${clave.length}.`)
-    : datos[s.id].ejemplo ? `Clave de ejemplo: ${EJEMPLO}. Toca esas letras o escríbelas con tu teclado.` : "Toca los signos o escribe las letras con tu teclado.";
-  $("msg").textContent = ocupado ? "Comprobando…" : esp ? `Demasiados intentos. Espera ${esp} segundos.` : aviso || ayuda;
-  $("go").textContent = nueva ? (primera ? "Guardar clave" : "Continuar") : "Entrar";
+  $("msg").textContent = ocupado ? "Comprobando…" : esp ? `Bandeja bloqueada ${esp} segundos. En una app real, aquí se avisa al dueño: hay alguien adentro.` : aviso || "Escribe la clave para seguir.";
   $("go").disabled = ocupado || esp > 0 || !clave.length;
   $("eye").textContent = ver ? "Ocultar signos" : "Mostrar signos"; $("eye").setAttribute("aria-pressed", ver);
 }
-function pintarAbierta() {
-  const s = actual, p = permisos[s.id];
-  const otras = SECCIONES.filter(o => o !== s);
-  $("open").innerHTML = `<p>Este permiso solo sirve para ${s.n} y se cierra solo.</p><ul>${s.puede.map(x => `<li>${x}</li>`).join("")}</ul>
-    ${s.critica ? "<p>En la app real, esta sección pedirá además una passkey (huella o rostro).</p>" : ""}
-    <pre>${p.cuerpo.replace(/[,{]/g, "$& ")}\nfirma: ${p.firma}</pre>
-    <p><b>Prueba usar este permiso en otra sección:</b></p>
-    <div class="row">${otras.map(o => `<button data-o="${o.id}">${o.n}</button>`).join("")}</div>
-    <p id="res" role="status" style="min-height:24px;margin-top:12px"></p><button class="main" id="out">Cerrar sección</button>`;
-  $("out").onclick = () => { delete permisos[s.id]; aviso = "Sección cerrada."; pintar(); };
-  $("open").querySelectorAll("[data-o]").forEach(b => b.onclick = async () => {
-    const e = await revisar(p, b.dataset.o);
-    $("res").textContent = e ? `Acceso rechazado en ${b.textContent}: ${e}.` : "Acceso permitido.";
-  });
-}
-function signo(x) { if (ocupado || queda(actual.id) || clave.length >= 64) return; clave.push(x); aviso = ""; pintar(); }
+function cerrar(m) { cierra = 0; $("txt").textContent = ""; clave = []; aviso = m || ""; pintar(); }
+function signo(x) { if (ocupado || cierra || !b.sellado || clave.length >= 64) return; clave.push(x); aviso = ""; pintar(); }
 function borrar() { if (ocupado) return; clave.pop(); aviso = ""; pintar(); }
 async function entrar() {
-  const s = actual, t = clave.join("");
-  if (ocupado || !t || espera(s.id) || queda(s.id)) return;
-  clave = [];
-  if (!datos[s.id]) {
-    if (!primera) {
-      if ([...t].length < MIN || new Set(t).size < DISTINTOS) { clave = [...t]; aviso = `Muy débil: usa al menos ${MIN} signos, con ${DISTINTOS} distintos.`; }
-      else { primera = t; aviso = ""; }
-      return pintar();
-    }
-    if (t !== primera) { primera = null; aviso = "No coinciden. Empieza de nuevo."; return pintar(); }
-  }
-  ocupado = true; pintar();
+  if (ocupado || cierra || !b.sellado || !clave.length || espera()) return;
+  const t = clave.join(""), e = estado[b.id] ||= { fallos: 0, hasta: 0 };
+  clave = []; ocupado = true; pintar();
   try {
-    if (!datos[s.id]) { await crearClave(s.id, t); primera = null; aviso = "Clave guardada. Ahora entra con ella."; }
+    const r = await Boveda.abrir(b.id, t, b.sellado);
+    if (r !== null) { delete estado[b.id]; aviso = ""; $("txt").textContent = r; cierra = Date.now() + DURA * 1000; cuenta(); }
     else {
-      const d = datos[s.id];
-      if (await huella(t, de64(d.sal)) === d.huella) {
-        d.fallos = 0; d.hasta = 0; permisos[s.id] = await darPermiso(s); aviso = ""; pintarAbierta();
-      } else {
-        d.fallos++;
-        const resta = INTENTOS - d.fallos;
-        // Desde el quinto fallo, cada error duplica la espera.
-        if (resta <= 0) { d.hasta = Date.now() + 30000 * 2 ** Math.min(-resta, 7); aviso = ""; }
-        else aviso = `Clave incorrecta. ${resta === 1 ? "Te queda 1 intento" : `Te quedan ${resta} intentos`}.`;
-      }
-      guardar();
+      const resta = INTENTOS - ++e.fallos;
+      // Desde el quinto fallo, cada error duplica la espera.
+      if (resta <= 0) { e.hasta = Date.now() + 30000 * 2 ** Math.min(-resta, 7); aviso = ""; }
+      else aviso = "Clave incorrecta. " + (resta === 1 ? "Queda 1 intento." : `Quedan ${resta} intentos.`);
     }
+    guardar();
   } catch { aviso = "Este navegador no permite el cifrado necesario. Abre la página con https."; }
   ocupado = false; pintar();
 }
-function elegir(s) { if (ocupado) return; actual = s; clave = []; primera = null; aviso = ""; if (queda(s.id)) pintarAbierta(); pintar(); }
-
-$("doors").innerHTML = SECCIONES.map(s => `<button id="d-${s.id}"><b>${s.n}</b><span></span></button>`).join("");
-SECCIONES.forEach(s => $("d-" + s.id).onclick = () => elegir(s));
-$("keys").innerHTML = Object.entries(IGUALDADES).map(([l, x]) => `<button data-l="${l}" aria-label="${l}"><b>${x.replace("<", "&lt;").replace("&", x === "&" ? "&amp;" : "&")}</b><span>${l}</span></button>`).join("");
-$("keys").onclick = e => { const b = e.target.closest("button"); if (b) signo(IGUALDADES[b.dataset.l]); };
+const cuenta = () => { $("left").textContent = `Se cierra sola en ${Math.max(0, Math.ceil((cierra - Date.now()) / 1000))} segundos.`; };
+$("by").onchange = () => { if (ocupado) { $("by").value = b.id; return; } b = BRECHAS.find(x => x.id === $("by").value); cerrar(); };
+$("keys").onclick = e => { const k = e.target.closest("button"); if (k) signo(IGUALDADES[k.dataset.l]); };
 $("go").onclick = entrar; $("del").onclick = borrar;
 $("clr").onclick = () => { if (!ocupado) { clave = []; aviso = ""; pintar(); } };
 $("eye").onclick = () => { ver = !ver; pintar(); };
+$("out").onclick = () => cerrar("Bandeja cerrada.");
+$("hint").onclick = () => { aviso = `Clave de prueba: ${b.clave}. En signos: ${cifrar(b.clave)}`; pintar(); };
 addEventListener("keydown", e => {
-  if (e.target.tagName === "INPUT" || e.ctrlKey || e.metaKey || e.altKey || queda(actual.id)) return;
+  if (["INPUT", "SELECT"].includes(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey || cierra) return;
   if (e.key === "Backspace") return borrar();
   if (e.key === "Enter") {
-    if (clave.length && !["del", "clr", "eye", "reset"].includes(e.target.id)) { e.preventDefault(); entrar(); }
+    if (clave.length && !["del", "clr", "eye", "hint"].includes(e.target.id) && e.target.tagName !== "SUMMARY") { e.preventDefault(); entrar(); }
     return;
   }
   const l = e.key.length === 1 && normalizar(e.key);
@@ -218,22 +147,13 @@ addEventListener("keydown", e => {
 });
 const traducir = () => { $("coded").textContent = cifrar($("plain").value); $("back").textContent = descifrar($("signs").value); };
 $("plain").oninput = $("signs").oninput = traducir;
-async function ejemplo() {
-  if (datos.pedidos) return;
-  ocupado = true; pintar();
-  try { await crearClave("pedidos", cifrar(EJEMPLO)); datos.pedidos.ejemplo = true; guardar(); } catch { aviso = "Este navegador no permite el cifrado necesario. Abre la página con https."; }
-  ocupado = false; pintar();
-}
-$("reset").onclick = () => { if (ocupado) return; datos = {}; for (const k in permisos) delete permisos[k]; guardar(); elegir(SECCIONES[0]); ejemplo(); scrollTo(0, 0); };
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ a: $("plain").value, b: $("signs").value }));
-const inicio = d => { if (d?.a != null) { $("plain").value = d.a; $("signs").value = d.b; } traducir(); pintar(); ejemplo(); };
+hot?.snapshot?.(() => ({ a: $("plain").value, b: $("signs").value, by: b.id }));
+const inicio = d => { if (d?.a != null) { $("plain").value = d.a; $("signs").value = d.b; } const x = BRECHAS.find(y => y.id === d?.by); if (x) { b = x; $("by").value = x.id; } traducir(); pintar(); };
 hot?.ready ? hot.ready(inicio) : inicio(hot?.data);
-// Cada segundo: vencen permisos y bloqueos.
 setInterval(() => {
-  puertas();
-  for (const k in permisos) if (!queda(k)) { delete permisos[k]; if (k === actual.id) { aviso = "El permiso venció. Entra otra vez."; pintar(); } }
-  if (datos[actual.id]?.hasta) { if (!espera(actual.id)) { datos[actual.id].hasta = 0; guardar(); } pintar(); }
+  if (cierra) { if (Date.now() >= cierra) cerrar("La bandeja se cerró sola."); else cuenta(); }
+  const e = estado[b.id]; if (e?.hasta) { if (!espera()) { e.hasta = 0; guardar(); } pintar(); }
 }, 1000);
 }
 </script></body></html>

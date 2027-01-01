@@ -2,7 +2,7 @@
 const IGUALDADES = {
   a: "₡", b: "°", c: "§", d: "×", e: "π", f: "√", g: "÷", h: "∆", i: "€",
   j: "£", k: "®", l: "^", m: "%", n: "<", ñ: "©", o: "™", p: "&", q: "$",
-  r: "#", s: "@", t: "+", u: "_", v: "-", w: "#", x: "@", y: "2", z: "3"
+  r: "#", s: "@", t: "+", u: "_", v: "-", w: "¥", x: "¢", y: "2", z: "3"
 };
 
 // Quita tildes y mayúsculas, pero conserva la ñ.
@@ -15,7 +15,7 @@ function cifrar(texto) {
   return [...normalizar(texto)].map(l => IGUALDADES[l] || l).join("");
 }
 
-// Signo -> todas las letras que lo usan. "#" es r o w; "@" es s o x.
+// Signo -> letras que lo usan. Hoy cada signo vale una sola letra.
 const INVERSA = {};
 for (const [letra, signo] of Object.entries(IGUALDADES)) (INVERSA[signo] ||= []).push(letra);
 
