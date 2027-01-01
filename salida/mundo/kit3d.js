@@ -153,7 +153,7 @@
     sol.castShadow = true; sol.shadow.mapSize.set(1024, 1024); sol.shadow.bias = -0.0008; sol.shadow.normalBias = 0.6;
     var sc = sol.shadow.camera; sc.left = -170; sc.right = 170; sc.top = 170; sc.bottom = -170; sc.near = 10; sc.far = 1400;
     escena.add(sol, sol.target);
-    var haciaSol = new THREE.Vector3(0, 1, 0), nocheK = 0;
+    var haciaSol = new THREE.Vector3(0, 1, 0), haciaLuz = new THREE.Vector3(0, 1, 0), sombraActual = null, nocheK = 0;
     var cieloReal = { cenit: new THREE.Color("#4A8FD8"), horizonte: new THREE.Color("#CFE3F2"), horizonteSol: new THREE.Color("#E4EEF2") };
     var tmpA = new THREE.Color(), tmpB = new THREE.Color(), tmpC = new THREE.Color(), adelante = new THREE.Vector3(), luzActual = null, azulNoche = new THREE.Color("#4A5A9A");
 
@@ -265,6 +265,12 @@
         cielo.color.lerp(azulNoche, 0.55 * I.oscuridad + (I.intensidad > 0 ? 0 : 0.15));         // de noche el ojo se adapta: queda un azul tenue, no negro
         cielo.groundColor.set(paleta.suelo || "#6A5E52").multiplyScalar(0.8); cielo.intensity = I.intensidadCielo;
         haciaSol.set(posSol.hacia.este, posSol.hacia.arriba, posSol.hacia.sur).normalize(); u.dirSol.value.copy(haciaSol);
+        // sombras (sombras.js): la luz se ubica a la altura "efectiva" para que el largo no pase de sombraLargoMax,
+        // y la sombra se aclara y se ablanda con el sol bajo; en el crepúsculo desaparece
+        var Sm = sombraActual = M.Sombras.calcular(posSol), e = Sm.elevacion * Math.PI / 180, az = Sm.azimut * Math.PI / 180;
+        haciaLuz.set(Math.cos(e) * Math.sin(az), Math.sin(e), -Math.cos(e) * Math.cos(az));
+        sol.shadow.intensity = Math.min(1, Sm.opacidad * 1.15);
+        sol.shadow.radius = 1 + Sm.difusa * 5;
         nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
         mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
         discoSol.visible = I.discoVisible; discoSol.material.color.set(I.discoColor); discoSol.scale.setScalar(420 * I.discoTam);
@@ -309,8 +315,8 @@
         } else escena.fog.color.copy(cieloReal.horizonte).lerp(cieloReal.horizonteSol, Math.pow(lado, 2.2));
         // la sombra sigue a lo que se mira: cubre ~340 unidades alrededor
         var fx = cam.mira[0], fz = cam.mira[2];
-        sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaSol.x * 700, haciaSol.y * 700, fz + haciaSol.z * 700);
-        sol.castShadow = haciaSol.y > 0.02;
+        sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaLuz.x * 700, haciaLuz.y * 700, fz + haciaLuz.z * 700);
+        sol.castShadow = !!sombraActual && sombraActual.fuente === "sol" && sombraActual.opacidad > 0.01;
         renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h); renderer.setScissorTest(true);
         // primer plano: quien se cruce entre la cámara y el personaje se oculta solo en esta toma
         var ocultos = [], yo = figuras[cam.sigue || "yo"];
@@ -329,6 +335,7 @@
       },
       noche: function () { return nocheK; },
       luz: function () { return luzActual; },
+      sombra: function () { return sombraActual; },
       sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
     };
     return K;

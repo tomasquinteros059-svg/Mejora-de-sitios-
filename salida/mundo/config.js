@@ -27,6 +27,9 @@
     // Estrellas: un día sidéreo = 23 h 56 min 4 s
     diaSideralSegundos: 23 * 3600 + 56 * 60 + 4,
 
+    // Sombras: el largo es altura / tan(altura del sol), pero nunca más que esto × la altura del objeto
+    sombraLargoMax: 6,
+
     // Rendimiento: la luz y las sombras se recalculan cuando el reloj avanzó al menos esto
     recalcularCadaMinutos: 1
   });

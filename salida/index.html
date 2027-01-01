@@ -5210,6 +5210,9 @@ void main() {
     // Estrellas: un día sidéreo = 23 h 56 min 4 s
     diaSideralSegundos: 23 * 3600 + 56 * 60 + 4,
 
+    // Sombras: el largo es altura / tan(altura del sol), pero nunca más que esto × la altura del objeto
+    sombraLargoMax: 6,
+
     // Rendimiento: la luz y las sombras se recalculan cuando el reloj avanzó al menos esto
     recalcularCadaMinutos: 1
   });
@@ -5521,6 +5524,65 @@ void main() {
   M.Iluminacion = { calcular: calcular, visibilidadEstrella: visibilidadEstrella, mezclar: mezclar, TABLA: TABLA };
 })(typeof window !== "undefined" ? window : globalThis);
 
+/* ── mundo/sombras.js ── */
+/* =========================================================
+ *  Salida · Mundo — Sombras: hacia dónde, qué tan largas y qué tan fuertes
+ *
+ *  Función pura, como luz.js: recibe la posición del sol (sol.js) y devuelve
+ *  la geometría de TODAS las sombras del momento. La usan el 3D (kit3d.js)
+ *  y las viñetas 2D, así que la sombra del 3D y la del cómic coinciden.
+ *
+ *   - Dirección: opuesta al sol (si el sol está al norte, la sombra va al sur).
+ *   - Largo: altura del objeto / tan(altura del sol). Con el sol a 45° la
+ *     sombra mide lo mismo que el objeto; a 10°, 5,7 veces. Se limita a
+ *     CONFIG.sombraLargoMax veces (6) para que cerca del horizonte no cruce
+ *     toda la pantalla.
+ *   - Opacidad (qué tan oscura): fuerte con el sol alto; baja con el sol bajo
+ *     y se va a 0 en el crepúsculo (sin luz directa no hay sombra).
+ *   - Difusa (0 = borde nítido, 1 = muy borrosa): con el sol bajo la luz
+ *     atraviesa más aire y las sombras se ablandan. La nubosidad (fase 5)
+ *     también las ablanda y las aclara.
+ *   - De noche, si se pasa la luna (fase 4): sombra tenue y azulada según
+ *     su fracción iluminada. Con luna nueva, ninguna.
+ * ========================================================= */
+(function (raiz) {
+  var M = raiz.Mundo = raiz.Mundo || {};
+  function suave(a, b, x) { var t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }   // curva en S de 0 a 1
+
+  /**
+   * posSol: { altura, azimut } en grados (Mundo.Sol.posicion)
+   * op: { nubosidad 0..1, luna: { altura, azimut, fraccion } , largoMax }
+   * Devuelve { fuente: "sol" | "luna" | null, haciaSuelo: { este, sur } (unitario),
+   *            largo (veces la altura), opacidad 0..1, difusa 0..1, elevacion (grados, la usada para el largo) }
+   */
+  function calcular(posSol, op) {
+    op = op || {};
+    var nub = Math.max(0, Math.min(1, op.nubosidad || 0)), largoMax = op.largoMax || (M.CONFIG && M.CONFIG.sombraLargoMax) || 6;
+    var fuente = null, astro = posSol, opacidad = 0, difusa = 0;
+    if (posSol.altura > -0.5) {
+      fuente = "sol";
+      opacidad = 0.78 * suave(-0.5, 10, posSol.altura);
+      difusa = 1 - suave(4, 40, posSol.altura);
+    } else if (op.luna && posSol.altura < -6 && op.luna.altura > 0 && op.luna.fraccion > 0.02) {
+      fuente = "luna"; astro = op.luna;
+      opacidad = 0.32 * op.luna.fraccion * suave(0, 10, op.luna.altura) * suave(-6, -12, posSol.altura);
+      difusa = 0.8;
+    }
+    opacidad *= 1 - 0.75 * nub; difusa = Math.max(difusa, nub);
+    var az = astro.azimut * Math.PI / 180, elevMin = Math.atan(1 / largoMax) * 180 / Math.PI;
+    var elev = Math.max(astro.altura, elevMin);
+    return {
+      fuente: fuente,
+      // el sol está en (sen az, −cos az) en (este, sur); la sombra apunta al lado contrario
+      haciaSuelo: { este: -Math.sin(az), sur: Math.cos(az) },
+      largo: 1 / Math.tan(elev * Math.PI / 180),
+      opacidad: opacidad, difusa: difusa, elevacion: elev, azimut: astro.azimut
+    };
+  }
+
+  M.Sombras = { calcular: calcular };
+})(typeof window !== "undefined" ? window : globalThis);
+
 /* ── mundo/kit3d.js ── */
 /* =========================================================
  *  Salida · Mundo — Kit3D: lo que comparten todas las escenas 3D
@@ -5677,7 +5739,7 @@ void main() {
     sol.castShadow = true; sol.shadow.mapSize.set(1024, 1024); sol.shadow.bias = -0.0008; sol.shadow.normalBias = 0.6;
     var sc = sol.shadow.camera; sc.left = -170; sc.right = 170; sc.top = 170; sc.bottom = -170; sc.near = 10; sc.far = 1400;
     escena.add(sol, sol.target);
-    var haciaSol = new THREE.Vector3(0, 1, 0), nocheK = 0;
+    var haciaSol = new THREE.Vector3(0, 1, 0), haciaLuz = new THREE.Vector3(0, 1, 0), sombraActual = null, nocheK = 0;
     var cieloReal = { cenit: new THREE.Color("#4A8FD8"), horizonte: new THREE.Color("#CFE3F2"), horizonteSol: new THREE.Color("#E4EEF2") };
     var tmpA = new THREE.Color(), tmpB = new THREE.Color(), tmpC = new THREE.Color(), adelante = new THREE.Vector3(), luzActual = null, azulNoche = new THREE.Color("#4A5A9A");
 
@@ -5789,6 +5851,12 @@ void main() {
         cielo.color.lerp(azulNoche, 0.55 * I.oscuridad + (I.intensidad > 0 ? 0 : 0.15));         // de noche el ojo se adapta: queda un azul tenue, no negro
         cielo.groundColor.set(paleta.suelo || "#6A5E52").multiplyScalar(0.8); cielo.intensity = I.intensidadCielo;
         haciaSol.set(posSol.hacia.este, posSol.hacia.arriba, posSol.hacia.sur).normalize(); u.dirSol.value.copy(haciaSol);
+        // sombras (sombras.js): la luz se ubica a la altura "efectiva" para que el largo no pase de sombraLargoMax,
+        // y la sombra se aclara y se ablanda con el sol bajo; en el crepúsculo desaparece
+        var Sm = sombraActual = M.Sombras.calcular(posSol), e = Sm.elevacion * Math.PI / 180, az = Sm.azimut * Math.PI / 180;
+        haciaLuz.set(Math.cos(e) * Math.sin(az), Math.sin(e), -Math.cos(e) * Math.cos(az));
+        sol.shadow.intensity = Math.min(1, Sm.opacidad * 1.15);
+        sol.shadow.radius = 1 + Sm.difusa * 5;
         nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
         mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
         discoSol.visible = I.discoVisible; discoSol.material.color.set(I.discoColor); discoSol.scale.setScalar(420 * I.discoTam);
@@ -5833,8 +5901,8 @@ void main() {
         } else escena.fog.color.copy(cieloReal.horizonte).lerp(cieloReal.horizonteSol, Math.pow(lado, 2.2));
         // la sombra sigue a lo que se mira: cubre ~340 unidades alrededor
         var fx = cam.mira[0], fz = cam.mira[2];
-        sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaSol.x * 700, haciaSol.y * 700, fz + haciaSol.z * 700);
-        sol.castShadow = haciaSol.y > 0.02;
+        sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaLuz.x * 700, haciaLuz.y * 700, fz + haciaLuz.z * 700);
+        sol.castShadow = !!sombraActual && sombraActual.fuente === "sol" && sombraActual.opacidad > 0.01;
         renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h); renderer.setScissorTest(true);
         // primer plano: quien se cruce entre la cámara y el personaje se oculta solo en esta toma
         var ocultos = [], yo = figuras[cam.sigue || "yo"];
@@ -5853,6 +5921,7 @@ void main() {
       },
       noche: function () { return nocheK; },
       luz: function () { return luzActual; },
+      sombra: function () { return sombraActual; },
       sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
     };
     return K;
@@ -7331,6 +7400,75 @@ void main() {
   }
   function hexRgb(hx) { var n = parseInt(hx.slice(1), 16); return ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255); }
   var MIRA_DIR = { N: 0, E: 90, S: 180, O: 270 };
+
+  // ── Sombras y volumen en 2D (Mundo.Sombras, la misma geometría que el 3D) ──
+  //  VISTA2D: la viñeta que se está dibujando. mira = hacia dónde mira (grados); suelo = hay piso donde caer la sombra.
+  //  Cada escena la fija al empezar y la borra al terminar; sin ella, todo se dibuja como antes.
+  var VISTA2D = null;
+  function sombraMundo() { luzMundo(); if (LUZ2.St !== LUZ2.t) { LUZ2.S = Mundo.Sombras.calcular(LUZ2.ps); LUZ2.St = LUZ2.t; } return LUZ2.S; }
+  // la sombra toma el color del cielo (azulada de día), no negro
+  function colorSombra(a) { return "rgba(" + hexRgb(Mundo.Iluminacion.mezclar(luzMundo().cenit, "#0A0C18", 0.6)) + "," + a.toFixed(3) + ")"; }
+  // Vista de costado: cuánto se corre la punta de la sombra en pantalla por cada píxel de altura del objeto.
+  //  derecha de la pantalla = (cos m, sen m) en (este, sur); hacia el fondo = (sen m, −cos m). El fondo se aplasta (×0,22).
+  function sombraPantalla(mira) {
+    var S = sombraMundo(), m = mira * Math.PI / 180, d = S.haciaSuelo;
+    return { dx: (d.este * Math.cos(m) + d.sur * Math.sin(m)) * S.largo, dy: -(d.este * Math.sin(m) - d.sur * Math.cos(m)) * S.largo * 0.22, S: S };
+  }
+  // Sombra de un objeto de "alto" × "ancho" parado en (x, yf), en una vista de costado. Un solo trazo (sin dobles oscuros).
+  function sombraLado(c, x, yf, alto, ancho) {
+    if (!VISTA2D || !VISTA2D.suelo) return;
+    var sp = sombraPantalla(VISTA2D.mira), S = sp.S; if (S.opacidad < 0.01) return;
+    var tx = x + sp.dx * alto, ty = yf + sp.dy * alto;
+    // la sombra acostada en el piso = la envolvente del pie (elipse) y de la punta (elipse más angosta)
+    for (var i = 0; i < 2; i++) {   // núcleo y, alrededor, un borde más ancho y claro: con el sol bajo el borde domina (sombra difusa)
+      var e = i ? 1 + S.difusa * 0.8 : 1, al = S.opacidad * (i ? 0.22 * (0.4 + S.difusa) : 0.62 * (1 - 0.5 * S.difusa)), pts = [];
+      for (var q = 0; q < 12; q++) { var t = q / 12 * 2 * Math.PI, cs = Math.cos(t), sn = Math.sin(t);
+        pts.push([x + cs * ancho * 0.45 * e, yf + sn * (ancho * 0.14 * e + 2)]); pts.push([tx + cs * ancho * 0.3 * e, ty + sn * (ancho * 0.11 * e + 2)]); }
+      var hull = envolvente(pts); c.fillStyle = colorSombra(al); c.beginPath();
+      hull.forEach(function (p2, j) { if (j) c.lineTo(p2[0], p2[1]); else c.moveTo(p2[0], p2[1]); }); c.closePath(); c.fill();
+    }
+  }
+  // Sombra de una caja (edificio) sobre el piso: la unión de su base y la base corrida hacia la sombra.
+  //  proj(x, y) pasa del mapa a la pantalla (identidad en la vista desde arriba). alto en unidades del mapa.
+  function sombraCaja(c, x, y, w, h, alto, proj, fuerza) {
+    var S = sombraMundo(); if (S.opacidad < 0.01) return;
+    var ox = S.haciaSuelo.este * S.largo * alto, oy = S.haciaSuelo.sur * S.largo * alto, pts = [];
+    [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].forEach(function (q) { pts.push(proj(q[0], q[1])); pts.push(proj(q[0] + ox, q[1] + oy)); });
+    var hull = envolvente(pts); c.fillStyle = colorSombra(S.opacidad * (fuerza || 0.55) * (1 - 0.35 * S.difusa));
+    c.beginPath(); hull.forEach(function (q, i) { if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.closePath(); c.fill();
+  }
+  // envolvente convexa (cadena monótona): el contorno más chico que encierra todos los puntos
+  function envolvente(p) {
+    p = p.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    function cr(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
+    var lo = [], up = [], i;
+    for (i = 0; i < p.length; i++) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p[i]) <= 0) lo.pop(); lo.push(p[i]); }
+    for (i = p.length - 1; i >= 0; i--) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p[i]) <= 0) up.pop(); up.push(p[i]); }
+    return lo.slice(0, -1).concat(up.slice(0, -1));
+  }
+  // Volumen: qué lado de la figura mira al sol en esta viñeta.
+  //  lado > 0: el sol está a la derecha de la pantalla; frente > 0: el sol está detrás de la figura (contraluz).
+  function volumen2D() {
+    if (!VISTA2D) return null;
+    var S = sombraMundo(), I = luzMundo(); if (S.fuente !== "sol" || S.opacidad < 0.02) return null;
+    var m = VISTA2D.mira * Math.PI / 180, az = LUZ2.ps.azimut * Math.PI / 180, he = Math.sin(az), hs = -Math.cos(az);
+    return { lado: he * Math.cos(m) + hs * Math.sin(m), frente: he * Math.sin(m) - hs * Math.cos(m), k: S.opacidad / 0.78,
+      luz: I.luz, sombra: Mundo.Iluminacion.mezclar(I.cenit, "#0A0C18", 0.55) };
+  }
+  // Color de una cara de edificio según su orientación (e: 0 norte, 1 este, 2 sur, 3 oeste). Sin sol: el sombreado fijo de antes.
+  function caraLuz(col, e, fija) {
+    var v = volumen2D(); if (!v) return fija ? shade(col) : col;
+    var S = sombraMundo(), az = LUZ2.ps.azimut * Math.PI / 180, n = [[0, -1], [1, 0], [0, 1], [-1, 0]][e];
+    var d = n[0] * Math.sin(az) + n[1] * -Math.cos(az), X = Mundo.Iluminacion.mezclar;   // 1 = la cara mira de frente al sol
+    return d > 0 ? X(col, v.luz, 0.22 * d * v.k) : X(col, v.sombra, (0.18 + 0.25 * -d) * v.k);
+  }
+  function volTira(c, x0, x1, fuerza) {   // rellena el trazo actual con luz de un lado y sombra del otro (troncos)
+    var v = volumen2D(); if (!v || Math.abs(v.lado) < 0.05) return;
+    var a = (fuerza || 0.3) * v.k * Math.abs(v.lado), L = hexRgb(v.luz), D = hexRgb(v.sombra), g = c.createLinearGradient(x0, 0, x1, 0);
+    var izq = v.lado > 0 ? D : L, der = v.lado > 0 ? L : D;
+    g.addColorStop(0, "rgba(" + izq + "," + a + ")"); g.addColorStop(0.45, "rgba(" + izq + ",0)"); g.addColorStop(0.55, "rgba(" + der + ",0)"); g.addColorStop(1, "rgba(" + der + "," + a * 0.8 + ")");
+    c.save(); c.fillStyle = g; c.fill(); c.restore();
+  }
   function drawCity(ctx, cam, w, h, z, isGuide) {
     ctx.fillStyle = isGuide ? "#161A36" : "#6A5E52"; ctx.fillRect(cam.x - w / z / 2, cam.y - h / z / 2, w / z, h / z);
     ctx.fillStyle = isGuide ? "#22274A" : "#A39580";
@@ -7341,6 +7479,8 @@ void main() {
     ctx.strokeStyle = "rgba(255,181,71,.18)"; ctx.setLineDash([10, 12]); ctx.lineWidth = 2;
     ctx.beginPath(); VX.forEach(function (x) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }); HY.forEach(function (y) { ctx.moveTo(0, y); ctx.lineTo(W, y); }); ctx.stroke(); ctx.setLineDash([]);
     var x0 = cam.x - w / z / 2 - 60, x1 = cam.x + w / z / 2 + 60, y0 = cam.y - h / z / 2 - 60, y1 = cam.y + h / z / 2 + 60;
+    if (!isGuide) { var idp = function (x, y) { return [x, y]; };   // sombras de los edificios sobre calles y plazas
+      for (var si = 0; si < B.length; si++) { var sb = B[si]; if (!sb.floors || sb.x > x1 + 200 || sb.x + sb.w < x0 - 200 || sb.y > y1 + 200 || sb.y + sb.h < y0 - 200) continue; sombraCaja(ctx, sb.x, sb.y, sb.w, sb.h, sb.floors * 16 + 6, idp, 0.5); } }
     for (var i = 0; i < B.length; i++) {
       var b = B[i]; if (b.x > x1 || b.x + b.w < x0 || b.y > y1 || b.y + b.h < y0) continue;
       ctx.fillStyle = isGuide ? (b.type === "casa" ? HOUSE_C[b.hue] : TYPE_C[b.type]) : (b.floors ? b.roof : b.type === "plaza" ? "#B8A890" : "#3A2A30"); ctx.fillRect(b.x, b.y, b.w, b.h);
@@ -7395,7 +7535,31 @@ void main() {
     return t[part];
   }
   function ghostOut(tint) { return tint === "cielo" ? "#8A6A12" : tint === "infierno" ? "#5A0E1E" : "#1F5F99"; }
+  // Persona con sombra en el piso y volumen (un lado más claro hacia el sol, el otro azulado).
+  //  Los guías-fantasma no tienen cuerpo: no proyectan sombra ni reciben luz.
+  //  El volumen se pinta en un lienzo aparte del tamaño de la figura ("source-atop" = solo sobre lo ya dibujado) y se copia.
+  var VOL = { cv: null, cx: null };
   function drawPerson(c, x, yf, s, L, phase, left, ghost, tint) {
+    var k = s * (L.kid ? 0.62 : L.teen ? 0.86 : 1);
+    if (!ghost) sombraLado(c, x, yf, 150 * k, 34 * k);
+    var v = ghost ? null : volumen2D(), m = v && c.getTransform && c.getTransform();
+    if (!v || m.b || m.c) return personaPlana(c, x, yf, s, L, phase, left, ghost, tint);
+    var x0 = m.a * (x - 42 * k) + m.e, y0 = m.d * (yf - 164 * k) + m.f, bw = Math.ceil(m.a * 84 * k) + 4, bh = Math.ceil(m.d * 182 * k) + 4;
+    if (bw < 6 || bh < 6 || bw > 1400 || bh > 1800) return personaPlana(c, x, yf, s, L, phase, left, ghost, tint);
+    if (!VOL.cv) { VOL.cv = document.createElement("canvas"); VOL.cx = VOL.cv.getContext("2d"); }
+    if (VOL.cv.width < bw || VOL.cv.height < bh) { VOL.cv.width = Math.max(VOL.cv.width, bw); VOL.cv.height = Math.max(VOL.cv.height, bh); }
+    var o = VOL.cx, fx = Math.floor(x0), fy = Math.floor(y0);
+    o.setTransform(1, 0, 0, 1, 0, 0); o.globalCompositeOperation = "source-over"; o.globalAlpha = 1; o.clearRect(0, 0, bw, bh);
+    o.setTransform(m.a, 0, 0, m.d, m.e - fx, m.f - fy); personaPlana(o, x, yf, s, L, phase, left, ghost, tint);
+    o.setTransform(1, 0, 0, 1, 0, 0); o.globalCompositeOperation = "source-atop";
+    var a = 0.34 * v.k * Math.abs(v.lado), Lc = hexRgb(v.luz), Dc = hexRgb(v.sombra), izq = v.lado > 0 ? Dc : Lc, der = v.lado > 0 ? Lc : Dc, g = o.createLinearGradient(0, 0, bw, 0);
+    g.addColorStop(0, "rgba(" + izq + "," + a + ")"); g.addColorStop(0.42, "rgba(" + izq + ",0)"); g.addColorStop(0.58, "rgba(" + der + ",0)"); g.addColorStop(1, "rgba(" + der + "," + a + ")");
+    o.fillStyle = g; o.fillRect(0, 0, bw, bh);
+    if (v.frente > 0.1) { o.fillStyle = "rgba(" + Dc + "," + (0.26 * v.k * v.frente).toFixed(3) + ")"; o.fillRect(0, 0, bw, bh); }            // contraluz: la cara que vemos está en sombra
+    else if (v.frente < -0.1) { o.fillStyle = "rgba(" + Lc + "," + (0.12 * v.k * -v.frente).toFixed(3) + ")"; o.fillRect(0, 0, bw, bh); } // el sol nos da de frente
+    c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(VOL.cv, 0, 0, bw, bh, fx, fy, bw, bh); c.restore();
+  }
+  function personaPlana(c, x, yf, s, L, phase, left, ghost, tint) {
     c.save(); c.translate(x, yf);
     var k = s * (L.kid ? 0.62 : L.teen ? 0.86 : 1); c.scale(left ? -k : k, k);
     var guide = ghost && !tint; // el guía steampunk: piel azul, gafas y arnés de cuero (solo existe en el entorno del guía)
@@ -7436,13 +7600,15 @@ void main() {
   function shade(hex) { var n = parseInt(hex.slice(1), 16), r = (n >> 16) * 0.78, g = ((n >> 8) & 255) * 0.78, b = (n & 255) * 0.78; return "rgb(" + (r | 0) + "," + (g | 0) + "," + (b | 0) + ")"; }
   function roundRect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
   function bush(c, x, y, r, col) {
+    sombraLado(c, x, y, r * 0.9, r * 2.2);
     c.fillStyle = col || "#D9A520"; c.strokeStyle = OUTL; c.lineWidth = 2.2;
     c.beginPath(); c.arc(x - r * 0.6, y - r * 0.3, r * 0.6, Math.PI, 0); c.arc(x, y - r * 0.6, r * 0.7, Math.PI * 1.1, Math.PI * 1.9); c.arc(x + r * 0.6, y - r * 0.3, r * 0.6, Math.PI, 0); c.lineTo(x + r * 1.2, y); c.lineTo(x - r * 1.2, y); c.closePath(); c.fill(); c.stroke();
     c.fillStyle = "rgba(140,90,10,.35)"; for (var i = 0; i < 7; i++) { c.beginPath(); c.arc(x - r * 0.8 + (i * 37 % 10) / 10 * r * 1.6, y - r * 0.2 - (i * 53 % 10) / 10 * r * 0.7, r * 0.12, 0, 7); c.fill(); }
   }
   function trunk(c, x, base, top, wd, col) {
+    sombraLado(c, x, base, Math.min(base - top, wd * 6), wd * 1.6);
     c.fillStyle = col || "#7A4A2A"; c.strokeStyle = OUTL; c.lineWidth = 2.4;
-    c.beginPath(); c.moveTo(x - wd / 2, base); c.quadraticCurveTo(x - wd * 0.3, (base + top) / 2, x - wd * 0.35, top); c.lineTo(x + wd * 0.45, top); c.quadraticCurveTo(x + wd * 0.35, (base + top) / 2, x + wd / 2, base); c.closePath(); c.fill(); c.stroke();
+    c.beginPath(); c.moveTo(x - wd / 2, base); c.quadraticCurveTo(x - wd * 0.3, (base + top) / 2, x - wd * 0.35, top); c.lineTo(x + wd * 0.45, top); c.quadraticCurveTo(x + wd * 0.35, (base + top) / 2, x + wd / 2, base); c.closePath(); c.fill(); volTira(c, x - wd / 2, x + wd / 2, 0.4); c.stroke();
     c.beginPath(); c.moveTo(x + wd * 0.1, top + (base - top) * 0.45); c.quadraticCurveTo(x + wd * 0.9, top + (base - top) * 0.2, x + wd * 1.4, top); c.lineTo(x + wd * 1.0, top); c.quadraticCurveTo(x + wd * 0.6, top + (base - top) * 0.2, x + wd * 0.05, top + (base - top) * 0.32); c.fill(); c.stroke();
     c.strokeStyle = "rgba(0,0,0,.22)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x - wd * 0.1, base - 4); c.quadraticCurveTo(x, (base + top) / 2, x - wd * 0.05, top + 6); c.stroke();
   }
@@ -7662,6 +7828,7 @@ void main() {
     c.beginPath(); c.moveTo(x, st - 120 * s); c.lineTo(x, st - 146 * s); c.stroke(); c.fillStyle = "#D9B648"; c.beginPath(); c.arc(x, st - 124 * s, 3, 0, 7); c.fill();
   }
   function lamp(c, lx, gt, nk) {
+    sombraLado(c, lx, gt + 8, 140, 16);
     c.strokeStyle = OUTL; c.lineWidth = 4; c.beginPath(); c.moveTo(lx, gt + 8); c.lineTo(lx, gt - 120); c.stroke();
     c.fillStyle = "#3A3A3E"; c.lineWidth = 2; c.beginPath(); c.moveTo(lx - 9, gt - 120); c.lineTo(lx + 9, gt - 120); c.lineTo(lx + 6, gt - 140); c.lineTo(lx - 6, gt - 140); c.closePath(); c.fill(); c.stroke();
     c.fillStyle = nk > 0.1 ? "#FFD27A" : "#E9DCC0"; c.fillRect(lx - 5, gt - 136, 10, 12);
@@ -7684,7 +7851,7 @@ void main() {
     function along(o) { return horiz ? o.x : o.y; }
     function depthOf(o) { return dir === "N" ? o.y - line : dir === "S" ? line - o.y : dir === "E" ? line - o.x : o.x - line; }
     var nk = nightK(G.minute);
-    skyGrad(c, w, gt, MIRA_DIR[dir]);
+    skyGrad(c, w, gt, MIRA_DIR[dir]); VISTA2D = { mira: MIRA_DIR[dir], suelo: true };
     var par = camA * 0.3 * sgn;
     skyline(c, w, gt - 20, par, horiz ? 0 : 500);
     for (var as = 0; as < 2; as++) { var ax = ((G.rt * 12 + as * 420 - par * 0.5) % (w + 300)) - 150; airship(c, ax, 50 + as * 40, 0.7 - as * 0.2); }
@@ -7745,7 +7912,7 @@ void main() {
     if (tg) { var d0 = tg.b.door, onLine = horiz && Math.abs(d0.y - line) < 1 && Math.abs(d0.x - camA) < vw;
       if (onLine) { c.fillStyle = "#FFB547"; c.strokeStyle = OUTL; c.lineWidth = 2; star(c, scr(d0.x), gt - 150 + Math.sin(G.rt * 4) * 5, 16); c.stroke(); }
       else edgeArrow(c, w, h, d0, focus, dir, G.rt < G.pl.markUntil); }
-    tinteLuz(c, w, h);
+    VISTA2D = null; tinteLuz(c, w, h);
     if (G.rt < G.pl.fogUntil && !self) { var gf = c.createRadialGradient(w / 2, h * 0.7, 40, w / 2, h * 0.7, 220); gf.addColorStop(0, "rgba(60,10,25,0)"); gf.addColorStop(1, "rgba(60,10,25,.95)"); c.fillStyle = gf; c.fillRect(0, 0, w, h); }
     // brújula: hacia dónde mira esta vista
     var names = { N: "NORTE", S: "SUR", E: "ESTE", O: "OESTE" };
@@ -7769,7 +7936,7 @@ void main() {
     function dep(x, y) { var a = R(x, y); return a[0] + a[1]; }
     function poly(pts, fill, stroke) { c.beginPath(); pts.forEach(function (p, i) { if (i) c.lineTo(p[0], p[1]); else c.moveTo(p[0], p[1]); }); c.closePath(); if (fill) { c.fillStyle = fill; c.fill(); } if (stroke !== false) { c.strokeStyle = OUTL; c.lineWidth = Math.max(0.8, 1.6 * Math.min(1, k * 3)); c.stroke(); } }
     var nk = nightK(G.minute);
-    skyGrad(c, w, h, [0, 90, 180, 270][(4 - rot) % 4]); skyline(c, w, h * 0.42, rot * 300, 77);
+    skyGrad(c, w, h, [0, 90, 180, 270][(4 - rot) % 4]); skyline(c, w, h * 0.42, rot * 300, 77); VISTA2D = { mira: [0, 90, 180, 270][(4 - rot) % 4], suelo: false };
     for (var as = 0; as < 3; as++) { var ax = ((G.rt * 10 + as * 380) % (w + 300)) - 150; airship(c, ax, 40 + as * 34, 0.55); }
     poly([P(0, 0), P(W, 0), P(W, H), P(0, H)], "#6A5E52");
     VX.forEach(function (x) { poly([P(x - T / 2, 0), P(x + T / 2, 0), P(x + T / 2, H), P(x - T / 2, H)], "#A39580", false); });
@@ -7788,6 +7955,15 @@ void main() {
     addP(G.pl, "#C8302C", 4, guideEnv ? "Tu jugador" : "Tú");
     if (guideEnv && G.gd.connected) { addP(G.gd, "#5FE0E6", 4, "Tú (guía)"); otherGuides().forEach(function (og) { addP(og, "#5FE0E6", 3, "Guía de " + og.name.split(" ")[0]); }); }
     items.sort(function (a, b) { return a.d - b.d; });
+    // sombras en el piso, antes que las cajas: la de cada edificio es su base corrida hacia el lado contrario al sol
+    var Sm = sombraMundo();
+    if (Sm.opacidad > 0.01) {
+      var pr = function (x, y) { return P(x, y, 0); };
+      items.forEach(function (it) {
+        if (it.pt) { var a0 = P(it.pt.x, it.pt.y, 0), a1 = P(it.pt.x + Sm.haciaSuelo.este * Sm.largo * 9, it.pt.y + Sm.haciaSuelo.sur * Sm.largo * 9, 0); c.strokeStyle = colorSombra(Sm.opacidad * 0.55); c.lineWidth = Math.max(1.5, it.r * k * 3); c.lineCap = "round"; c.beginPath(); c.moveTo(a0[0], a0[1]); c.lineTo(a1[0], a1[1]); c.stroke(); return; }
+        var bx = it.clock ? CLOCK : it.b; sombraCaja(c, bx.x, bx.y, bx.w, bx.h, it.clock ? CLOCK.floors * 16 : bx.floors * 16 + 6, pr);
+      });
+    }
     var winOk = k > 0.32;
     items.forEach(function (it) {
       if (it.pt) { var p = P(it.pt.x, it.pt.y, 0), s = Math.max(1, k * 3); c.fillStyle = it.col; c.strokeStyle = OUTL; c.lineWidth = 1; c.beginPath(); c.arc(p[0], p[1] - it.r * s, it.r * s, 0, 7); c.fill(); if (it.r > 3) c.stroke();
@@ -7799,7 +7975,7 @@ void main() {
       var cd = dep(b.x + b.w / 2, b.y + b.h / 2);
       faces.forEach(function (f) {
         if (f.d < cd) return; // solo las caras que miran a la cámara
-        var shadeF = (f.e % 2) === ((rot % 2) ? 1 : 0) ? shade(wall) : wall;
+        var shadeF = caraLuz(wall, f.e, (f.e % 2) === ((rot % 2) ? 1 : 0));   // la cara que mira al sol, más clara
         poly([P(f.a[0], f.a[1], 0), P(f.b[0], f.b[1], 0), P(f.b[0], f.b[1], z1), P(f.a[0], f.a[1], z1)], shadeF);
         if (winOk) { var nfl = it.clock ? 3 : b.floors, len = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]), nw = Math.max(1, Math.floor(len / 22));
           for (var fl = 0; fl < nfl; fl++) for (var wi = 0; wi < nw; wi++) { var t0 = (wi + 0.3) / nw, t1 = (wi + 0.7) / nw, zA = fl * 16 + 5, zB = zA + 8, x0 = f.a[0] + (f.b[0] - f.a[0]) * t0, y0 = f.a[1] + (f.b[1] - f.a[1]) * t0, x1 = f.a[0] + (f.b[0] - f.a[0]) * t1, y1 = f.a[1] + (f.b[1] - f.a[1]) * t1;
@@ -7815,7 +7991,7 @@ void main() {
       if (!it.clock && b.type !== "casa" && k > 0.18) { var lp = P(b.x + b.w / 2, b.y + b.h / 2, z1 + 30); c.font = "800 " + Math.round(Math.max(9, Math.min(13, 34 * k))) + "px Unbounded, sans-serif"; c.textAlign = "center"; c.fillStyle = "#FAF0D7"; c.strokeStyle = OUTL; c.lineWidth = 3; var lb = (b.name || LABEL[b.type]).toUpperCase(); c.strokeText(lb, lp[0], lp[1]); c.fillText(lb, lp[0], lp[1]); c.textAlign = "left"; }
     });
     var tg = currentTarget(); if (tg) { var tp = P(tg.b.door.x, tg.b.door.y, 30); c.fillStyle = "#FFB547"; c.strokeStyle = OUTL; c.lineWidth = 2; star(c, tp[0], tp[1] + Math.sin(G.rt * 4) * 3, 12); c.stroke(); }
-    tinteLuz(c, w, h);
+    VISTA2D = null; tinteLuz(c, w, h);
     var sides = ["NORTE", "ESTE", "SUR", "OESTE"];
     tagLabel(c, 16, h - 14, "Panorámica · al fondo: " + sides[(4 - rot) % 4].toLowerCase() + " · zoom x" + zoom.toFixed(1), "#E9DCC0");
   }
@@ -8554,6 +8730,7 @@ void main() {
       var g = c.createLinearGradient(0, 0, 0, gt); g.addColorStop(0, R.sky[0]); g.addColorStop(1, R.sky[1]); c.fillStyle = g; c.fillRect(a, 0, b - a, gt);
     }
     solEnCielo(c, w, gt, 0);   // la tira se mira desde el sur, hacia el norte
+    VISTA2D = { mira: 0, suelo: true };
     for (ri = r0; ri <= r1; ri++) {
       R = REG[ri]; a = Math.max(0, sx(ri * RW)); b = Math.min(w, sx((ri + 1) * RW));
       c.fillStyle = R.ground; c.fillRect(a, gt, b - a, h - gt);
@@ -8600,7 +8777,7 @@ void main() {
       var bub = e.who === "p" ? L21.bubP : e.who === "g" ? L21.bubG : null;
       if (bub && G.rt < bub.until) speechBubble(c, x, yf - 165 * sc, bub.text);
     });
-    tinteLuz(c, w, h);
+    VISTA2D = null; tinteLuz(c, w, h);
     c.restore();
   }
   function speechBubble(c, x, y, t) {
@@ -8809,7 +8986,7 @@ void main() {
     });
   }
   function e3Scene(c, w, h, camX, k, gm) {
-    c.setTransform(DPR, 0, 0, DPR, 0, 0);
+    c.setTransform(DPR, 0, 0, DPR, 0, 0); VISTA2D = { mira: 0, suelo: true };
     var gt = Math.round(h * 0.64), vw = w / k / 2 + 140, x;
     function sx(v) { return w / 2 + (v - camX) * k; }
     for (var ri = e3Idx(camX - vw); ri <= e3Idx(camX + vw); ri++) {
@@ -8879,7 +9056,7 @@ void main() {
       } else { c.save(); if (!gm) c.globalAlpha = 0.7; drawPerson(c, ex, yf, sc, PLAYER_L, G.rt * 4, E3.gLeft, true); c.restore(); }
     });
     if (gm) { c.strokeStyle = "rgba(255,181,71,.7)"; c.setLineDash([4, 8]); c.lineWidth = 2; c.beginPath(); c.moveTo(sx(E3.px - 320), gt + 4); c.lineTo(sx(E3.px + 320), gt + 4); c.stroke(); c.setLineDash([]); }
-    tinteLuz(c, w, h, 0.5);   // mundo de fantasía: conserva su color, la hora lo aclara u oscurece
+    VISTA2D = null; tinteLuz(c, w, h, 0.5);   // mundo de fantasía: conserva su color, la hora lo aclara u oscurece
   }
   function drawBalance(c, w, h) {
     c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = "#FAF0D7"; c.fillRect(0, 0, w, h); c.strokeStyle = OUTL; c.lineWidth = 3; c.strokeRect(8, 8, w - 16, h - 16);
@@ -9029,6 +9206,7 @@ void main() {
     if (GOD.view === "primer") diosPrimer(c, w, h);
   }
   function diosScene(c, w, h, mx, my, k) {
+    VISTA2D = { mira: 0, suelo: false };   // vuelan sobre las nubes: hay volumen, no hay piso para la sombra
     var g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#2B3A78"); g.addColorStop(0.6, "#8C6AB0"); g.addColorStop(1, "#E9A27A"); c.fillStyle = g; c.fillRect(0, 0, w, h);
     var r = rngFrom(55); for (var i = 0; i < 60; i++) { c.fillStyle = "rgba(255,250,220," + (0.3 + r() * 0.5) + ")"; c.beginPath(); c.arc((r() * w * 2 - mx * 0.05) % w, r() * h * 0.6, 1 + r() * 1.5, 0, 7); c.fill(); }
     for (var j = 0; j < 8; j++) cloud(c, ((j * 260 - mx * 0.2) % (w + 300) + w + 300) % (w + 300) - 150, 80 + (j * 97) % (h - 120), 50);
@@ -9039,7 +9217,7 @@ void main() {
       au.addColorStop(0, "rgba(255,230,150,.55)"); au.addColorStop(1, "rgba(255,230,150,0)"); c.fillStyle = au; c.fillRect(x - 110 * k, y - 170 * k, 220 * k, 220 * k);
       drawPerson(c, x, y, k * 0.9, p[2], Math.sin(G.rt * 1.5) * 0.4, p[3], false);
     });
-    tinteLuz(c, w, h, 0.5);
+    VISTA2D = null; tinteLuz(c, w, h, 0.5);
   }
   function diosOjo(c, w, h, titulo) {
       c.fillStyle = "#1E1838"; c.fillRect(0, 0, w, h);
