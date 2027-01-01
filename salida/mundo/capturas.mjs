@@ -2,6 +2,8 @@
 // Siempre los mismos datos: fecha, hora, clima, posición y cámara fijos, para comparar "antes" y "después".
 // Uso:  NODE_PATH=$(npm root -g) node salida/mundo/capturas.mjs antes      → salida/capturas/antes/*.jpg
 //       (opcional) un segundo argumento filtra por nombre de escena: ... antes 1_
+//       Los modelos 3D se cargan con fetch: servir la carpeta salida/ y pasar SALIDA_URL=http://localhost:8765
+//       (SALIDA_QS="?estilo=pintado" fuerza el estilo anterior)
 import { createRequire } from "module";
 import { fileURLToPath } from "url";
 import path from "path";
@@ -40,7 +42,7 @@ for (const e of ESCENAS) {
   if (filtro && !nom.startsWith(filtro)) continue;
   const p = await b.newPage({ viewport: { width: 1280, height: 860 } });
   p.on("pageerror", x => errores.push(nom + ": " + x.message));
-  await p.goto("file://" + path.join(raiz, "index.html")); await p.waitForTimeout(1200);
+  await p.goto((process.env.SALIDA_URL || "file://" + raiz) + "/index.html" + (process.env.SALIDA_QS || "")); await p.waitForTimeout(1200);
   const panel = entorno === "ciudad" ? "P" : "L";
   if (entorno === "ciudad") { await p.click("#btnStart"); await p.waitForTimeout(500); }
   else { await p.evaluate(() => document.querySelector('[data-demo="21"]').click()); await p.waitForTimeout(600); await p.evaluate(() => document.getElementById("btnTalk").click()); await p.waitForTimeout(1200); }

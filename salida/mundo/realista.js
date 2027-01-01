@@ -88,14 +88,14 @@
     var cielo = crearCielo(); escena.add(cielo.malla);
     var sol = new T.DirectionalLight("#FFFFFF", 3); sol.castShadow = true;
     var lado = op.sombra || 2048; sol.shadow.mapSize.set(lado, lado);
-    var sc = sol.shadow.camera, r = 18 * E; sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 1; sc.far = 260 * E;
+    var sc = sol.shadow.camera, r = op.radioSombra || 18 * E; sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 1; sc.far = 260 * E;
     sol.shadow.bias = -0.00015; sol.shadow.normalBias = 0.06; sol.shadow.radius = 2;
     escena.add(sol); escena.add(sol.target);
     // entorno: una escena aparte con una copia del cielo, fotografiada en todas direcciones
     var pmrem = new T.PMREMGenerator(renderer), escCielo = new T.Scene(), copia = new T.Mesh(cielo.malla.geometry, cielo.malla.material);
     escCielo.add(copia); var entorno = null, claveEntorno = "";
     escena.fog = new T.Fog("#C8D4E0", 45 * E, 300 * E);
-    var dirSol = new T.Vector3();
+    var dirSol = new T.Vector3(), dirLuz = new T.Vector3(0, 1, 0);
 
     function poner(foto, foco, amb) {
       amb = amb || {};
@@ -122,10 +122,9 @@
         dir = U.uLuna.value; sol.color.set("#A8BCE8");
         sol.intensity = 0.32 * (0.25 + 0.75 * L.fraccion) * Math.min(1, L.altura / 12) * (1 - 0.8 * nub);
       }
-      var fx = foco ? foco.x : 0, fz = foco ? foco.z : 0;
-      sol.target.position.set(fx, 0, fz); sol.position.set(fx + dir.x * 120 * E, dir.y * 120 * E, fz + dir.z * 120 * E);
+      dirLuz.copy(dir); centrar(foco);
       sol.castShadow = sol.intensity > 0.02;
-      escena.environmentIntensity = 0.55 + 0.45 * I.intensidadCielo * (1 - I.oscuridad * 0.85);
+      escena.environmentIntensity = escena.userData.envBase = 0.55 + 0.45 * I.intensidadCielo * (1 - I.oscuridad * 0.85);
       escena.fog.color.set(M.Iluminacion.mezclar(I.horizonte, I.cenit, 0.16));
       // el entorno se rehace solo si la luz cambió bastante (altura del sol en pasos de 1,5°, nubes en pasos de 0,1)
       var clave = Math.round(ps.altura / 1.5) + ":" + Math.round(ps.azimut / 6) + ":" + Math.round(nub * 10) + ":" + Math.round((L ? L.altura : 0) / 5) + ":" + Math.round((amb.niebla || 0) * 5);
@@ -138,7 +137,12 @@
       }
       return { I: I, ps: ps, L: L };
     }
-    return { poner: poner, sol: sol, cielo: cielo };
+    // la sombra del sol cubre un cuadrado alrededor de lo que se mira (se llama en cada toma)
+    function centrar(foco) {
+      var fx = foco ? foco.x : 0, fz = foco ? foco.z : 0, k = sc.far * 0.5;
+      sol.target.position.set(fx, 0, fz); sol.position.set(fx + dirLuz.x * k, dirLuz.y * k, fz + dirLuz.z * k);
+    }
+    return { poner: poner, centrar: centrar, sol: sol, cielo: cielo };
   }
 
   // ---- geometría con texturas a escala del mundo -----------------------------------------------
@@ -155,6 +159,13 @@
     var g = T.mergeGeometries(this.geos.map(function (x) { return x.index ? x.toNonIndexed() : x; }));
     var m = new T.Mesh(g, this.mat); m.castShadow = sombra !== false; m.receiveShadow = true; return m;
   };
+  /** Varios lotes a la vez, uno por material (para juntar muchos edificios en pocas mallas). */
+  function Lotes() { this.lista = []; }
+  Lotes.prototype.de = function (mat) {
+    for (var i = 0; i < this.lista.length; i++) if (this.lista[i].mat === mat) return this.lista[i];
+    var l = new Lote(mat); this.lista.push(l); return l;
+  };
+  Lotes.prototype.mallas = function () { return this.lista.map(function (l) { return l.malla(); }).filter(Boolean); };
   function uvMundo(g, mat) {
     var p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv, k = 1 / (((mat && mat.userData.metros) || 1) * E);
     for (var i = 0; i < p.count; i++) {
@@ -168,20 +179,31 @@
 
   // ---- materiales compartidos -----------------------------------------------------------------
   var MAT = null;
+  // Tamaño de las texturas según la calidad (256 en equipos modestos: 4 veces menos trabajo y memoria)
+  function ladoTextura() { return (M.KitReal && M.KitReal.calidad().textura) || 512; }
+  /** Prepara las texturas de a una (para no trabar el juego): devuelve true cuando ya están todas. */
+  var porPreparar = null;
+  function prepararPaso() {
+    if (MAT) return true;
+    if (!porPreparar) porPreparar = ["ladrillo", "estuco", "piedra", "madera", "tejas", "asfalto", "baldosa", "hormigon", "cesped", "corteza", "tapa"];
+    var n = porPreparar.shift(); if (n) { M.Texturas.generar(n, n === "corteza" || n === "tapa" ? 256 : ladoTextura()); return false; }
+    materiales(); return true;
+  }
   function materiales() {
     if (MAT) return MAT;
-    var T = raiz.THREE, X = M.Texturas;
+    var T = raiz.THREE, X = M.Texturas, ld = ladoTextura(), o = function (extra) { var r = { lado: ld }; for (var k in extra) r[k] = extra[k]; return r; };
     MAT = {
-      ladrillo: X.material("ladrillo"), estuco: X.material("estuco"), estucoRosa: X.material("estuco", { tinte: "#F2C8B8" }),
-      piedra: X.material("piedra"), madera: X.material("madera"), tejas: X.material("tejas"), asfalto: X.material("asfalto", { relieve: 0.6 }),
-      baldosa: X.material("baldosa"), hormigon: X.material("hormigon"), corteza: X.material("corteza", { lado: 256 }), tapa: X.material("tapa", { lado: 256 }),
+      ladrillo: X.material("ladrillo", o()), estuco: X.material("estuco", o()), estucoRosa: X.material("estuco", o({ tinte: "#F2C8B8" })),
+      piedra: X.material("piedra", o()), madera: X.material("madera", o()), tejas: X.material("tejas", o()), asfalto: X.material("asfalto", o({ relieve: 0.6 })),
+      baldosa: X.material("baldosa", o()), hormigon: X.material("hormigon", o()), corteza: X.material("corteza", { lado: 256 }), tapa: X.material("tapa", { lado: 256 }),
       marco: new T.MeshStandardMaterial({ color: "#E8E4DA", roughness: 0.55 }),
       vidrio: new T.MeshStandardMaterial({ color: "#1E262C", roughness: 0.06, metalness: 0.0, envMapIntensity: 1.6 }),
       metal: new T.MeshStandardMaterial({ color: "#5A5E62", roughness: 0.45, metalness: 0.85 }),
       fierro: new T.MeshStandardMaterial({ color: "#26282A", roughness: 0.5, metalness: 0.7 }),
       pintura: new T.MeshStandardMaterial({ color: "#EDEBE4", roughness: 0.5 }),
-      tierra: X.material("hormigon", { tinte: "#6A5440", relieve: 2 }), cesped: X.material("cesped"),
+      tierra: X.material("hormigon", o({ tinte: "#6A5440", relieve: 2 })), cesped: X.material("cesped", o()),
       pasto: new T.MeshStandardMaterial({ color: "#5E8A34", roughness: 0.85, side: T.DoubleSide }),
+      toldo: new T.MeshStandardMaterial({ color: "#7A2E28", roughness: 0.92, side: T.DoubleSide }),
     };
     // con lluvia se mojan: el suelo junta charcos; muros y techos solo se oscurecen y brillan
     var A = M.Ambiente;
@@ -254,9 +276,10 @@
     var T = raiz.THREE, m = materiales(), g = new T.Group();
     var s = op.mira || -1, x0 = op.x0, x1 = op.x1, zf = op.z, fondo = (op.fondo || 10) * E, hp = (op.altoPiso || 3.2) * E, pisos = op.pisos || 2;
     var esp = 0.32 * E, zi = zf - s * esp, zb = zf - s * fondo, H = hp * pisos, zMin = Math.min(zf, zb), zMax = Math.max(zf, zb);
-    var muro = new Lote(m[op.material || "ladrillo"]), piedra = new Lote(m.piedra), marco = new Lote(m.marco), vidrio = new Lote(m.vidrio), madera = new Lote(m.madera);
+    var LL = op.lotes ? function (mm) { return op.lotes.de(mm); } : function (mm) { return new Lote(mm); };
+    var muro = LL(op.matMuro || m[op.material || "ladrillo"]), piedra = LL(op.matPiedra || m.piedra), marco = LL(m.marco), vidrio = LL(m.vidrio), madera = LL(op.matPuerta || m.madera);
     // de noche algunas ventanas tienen la luz prendida (cuáles, según su número: siempre las mismas)
-    var V = M.Ambiente ? M.Ambiente.materialesVentana() : null, luzC = new Lote(V ? V.calida : m.vidrio), luzF = new Lote(V ? V.fria : m.vidrio), nVent = 0, sem = op.semilla || Math.round(x0 * 7 + zf * 3);
+    var V = M.Ambiente ? M.Ambiente.materialesVentana() : null, luzC = LL(V ? V.calida : m.vidrio), luzF = LL(V ? V.fria : m.vidrio), nVent = 0, sem = op.semilla || Math.round(x0 * 7 + zf * 3);
     var zA = Math.min(zf, zi), zB = Math.max(zf, zi);
     // cuerpo (muros laterales y trasero)
     muro.caja(x0, 0, Math.min(zi, zb), x0 + esp, H, Math.max(zi, zb)).caja(x1 - esp, 0, Math.min(zi, zb), x1, H, Math.max(zi, zb)).caja(x0, 0, Math.min(zb, zb + s * esp), x1, H, Math.max(zb, zb + s * esp));
@@ -266,12 +289,19 @@
       var yb = p * hp, esPB = p === 0, base = esPB ? 0.9 * E : alf, top = esPB ? Math.max(hPuerta, base + hv) : alf + hv;
       var vanos = [];
       for (var i = 0; i < nV; i++) {
-        var cx = x0 + paso * (i + 0.5), puerta = esPB && i === (op.puerta == null ? Math.floor(nV / 2) : op.puerta);
-        vanos.push({ a: cx - (puerta ? wPuerta : wv) / 2, b: cx + (puerta ? wPuerta : wv) / 2, y0: puerta ? 0 : yb + base, y1: yb + (puerta ? hPuerta : base + hv), puerta: puerta });
+        var cx = x0 + paso * (i + 0.5), puerta = esPB && i === (op.puerta == null ? Math.floor(nV / 2) : op.puerta), vit = esPB && op.tienda && !puerta;
+        var wq = puerta ? wPuerta : vit ? paso * 0.78 : wv;
+        vanos.push({ a: cx - wq / 2, b: cx + wq / 2, y0: puerta ? 0 : vit ? 0.5 * E : yb + base, y1: yb + (puerta ? hPuerta : vit ? hPuerta : base + hv), puerta: puerta, vitrina: vit });
+      }
+      if (esPB && op.tienda) {   // toldos sobre las vitrinas (tela), uno por vano
+        var tela = LL(op.matToldo || m.toldo);
+        vanos.forEach(function (v) {
+          var tg = new T.PlaneGeometry(v.b - v.a + 0.3 * E, 1.25 * E); tg.rotateX(-s * 0.62 - (s < 0 ? 0 : Math.PI)); tg.translate((v.a + v.b) / 2, hPuerta + 0.55 * E, zf + s * 0.5 * E); tela.geo(tg);
+        });
       }
       if (esPB) {   // zócalo de piedra (sobresale un poco), cortado en las puertas
         var zx = x0, zz0 = Math.min(zf + s * 0.04 * E, zi), zz1 = Math.max(zf + s * 0.04 * E, zi);
-        vanos.forEach(function (v) { if (v.puerta) { piedra.caja(zx, 0, zz0, v.a, 0.9 * E, zz1); zx = v.b; } });
+        vanos.forEach(function (v) { if (v.puerta || v.vitrina) { if (v.a > zx) piedra.caja(zx, 0, zz0, v.a, v.vitrina ? 0.5 * E : 0.9 * E, zz1); zx = v.b; if (v.vitrina) piedra.caja(v.a, 0, zz0, v.b, 0.5 * E, zz1); } });
         piedra.caja(zx, 0, zz0, x1, 0.9 * E, zz1);
       }
       // franja baja (antepecho), machones y franja alta (dintel hasta el piso siguiente)
@@ -282,7 +312,7 @@
       vanos.forEach(function (v) {
         if (v.a > xs) muro.caja(xs, esPB ? 0.9 * E : yv0, zA, v.a, yv1, zB);
         if (!v.puerta) {
-          if (esPB) muro.caja(v.a, 0.9 * E, zA, v.b, v.y0, zB);
+          if (esPB && v.y0 > 0.9 * E) muro.caja(v.a, 0.9 * E, zA, v.b, v.y0, zB);
           if (v.y1 < yv1) muro.caja(v.a, v.y1, zA, v.b, yv1, zB);
           // alféizar de piedra que sobresale, marco y vidrio retranqueados
           piedra.caja(v.a - 0.08 * E, v.y0 - 0.08 * E, Math.min(zf, zf + s * 0.06 * E), v.b + 0.08 * E, v.y0, Math.max(zf - s * 0.2 * E, zf + s * 0.06 * E));
@@ -311,28 +341,57 @@
       if (p > 0) piedra.caja(x0, yb - 0.06 * E, Math.min(zf, zf + s * 0.08 * E), x1, yb + 0.12 * E, Math.max(zf - s * 0.1 * E, zf + s * 0.08 * E));
       // balcón: losa + baranda de fierro
       if (op.balcon === p && p > 0) {
-        var bx0 = x0 + paso * 0.5 - 1.1 * E, bx1 = x0 + paso * (nV - 0.5) + 1.1 * E, bz = zf + s * 0.95 * E, fierro = new Lote(m.fierro);
+        var bx0 = x0 + paso * 0.5 - 1.1 * E, bx1 = x0 + paso * (nV - 0.5) + 1.1 * E, bz = zf + s * 0.95 * E, fierro = LL(m.fierro);
         piedra.caja(bx0, yb - 0.02 * E, Math.min(zf, bz), bx1, yb + 0.16 * E, Math.max(zf, bz));
         fierro.caja(bx0, yb + 1.0 * E, Math.min(bz, bz - s * 0.04 * E), bx1, yb + 1.06 * E, Math.max(bz, bz - s * 0.04 * E));
         for (var bx = bx0; bx <= bx1 + 0.01; bx += 0.12 * E) fierro.caja(bx, yb + 0.16 * E, Math.min(bz, bz - s * 0.02 * E), bx + 0.02 * E, yb + 1.0 * E, Math.max(bz, bz - s * 0.02 * E));
         [bx0, bx1].forEach(function (xx) { fierro.caja(xx, yb + 1.0 * E, Math.min(zf, bz), xx + 0.04 * E, yb + 1.06 * E, Math.max(zf, bz)); });
-        g.add(fierro.malla());
+        if (!op.lotes) g.add(fierro.malla());
       }
     }
     // cornisa y techo de tejas a dos aguas (cumbrera paralela a la calle)
     piedra.caja(x0 - 0.1 * E, H, Math.min(zf + s * 0.3 * E, zb - s * 0.3 * E), x1 + 0.1 * E, H + 0.3 * E, Math.max(zf + s * 0.3 * E, zb - s * 0.3 * E));
-    var techo = new Lote(m.tejas), prof = zMax - zMin + 0.8 * E, alt = prof * 0.32, zc = (zMin + zMax) / 2, largo = Math.sqrt(Math.pow(prof / 2, 2) + alt * alt), ang = Math.atan2(alt, prof / 2);
+    var techo = LL(op.matTecho || m.tejas), prof = zMax - zMin + 0.8 * E, alt = Math.min(prof * 0.32, (op.altoTecho || 3.2) * E), zc = (zMin + zMax) / 2, largo = Math.sqrt(Math.pow(prof / 2, 2) + alt * alt), ang = Math.atan2(alt, prof / 2);
+    if (op.techo === "plano") {   // azotea: losa de hormigón con pretil, y alguna caja de máquinas
+      var hor = LL(m.hormigon), yT = H + 0.3 * E;
+      hor.caja(x0, H, zMin, x1, yT - 0.02, zMax);
+      hor.caja(x0 - 0.1 * E, yT, zMin - 0.1 * E, x1 + 0.1 * E, yT + 0.9 * E, zMin + 0.15 * E).caja(x0 - 0.1 * E, yT, zMax - 0.15 * E, x1 + 0.1 * E, yT + 0.9 * E, zMax + 0.1 * E)
+        .caja(x0 - 0.1 * E, yT, zMin, x0 + 0.15 * E, yT + 0.9 * E, zMax).caja(x1 - 0.15 * E, yT, zMin, x1 + 0.1 * E, yT + 0.9 * E, zMax);
+      var cmx = x0 + (x1 - x0) * 0.62, cmz = zc; hor.caja(cmx, yT, cmz - 1.4 * E, cmx + 2.6 * E, yT + 2.1 * E, cmz + 1.4 * E);
+      alt = 0;
+    }
     [-1, 1].forEach(function (lado) {
+      if (op.techo === "plano") return;
       var ge = new T.BoxGeometry(x1 - x0 + 0.5 * E, 0.12 * E, largo); ge.rotateX(lado * ang); ge.translate((x0 + x1) / 2, H + 0.3 * E + alt / 2, zc + lado * prof / 4);
       var uv = ge.attributes.uv, pos = ge.attributes.position, k = 1 / (m.tejas.userData.metros * E);
       for (var i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) * k, (pos.getY(i) - H) * k / Math.sin(ang) * 0.9);   // tejas siguiendo la pendiente
       techo.geo(ge, true);
     });
-    muro.caja(x0, H + 0.3 * E, zMin, x0 + esp, H + 0.3 * E + alt * 0.95, zMax).caja(x1 - esp, H + 0.3 * E, zMin, x1, H + 0.3 * E + alt * 0.95, zMax);   // hastiales (simplificados)
+    if (alt > 0) [x0, x1 - esp].forEach(function (xh) {   // hastiales: triángulos que cierran el techo a los lados
+      var hg = new T.BufferGeometry(), y0h = H + 0.3 * E, v = [];
+      [[xh, 1], [xh + esp, -1]].forEach(function (q) {
+        var xx = q[0]; v.push(xx, y0h, zMin, xx, y0h, zMax, xx, y0h + alt * 0.97, zc);
+      });
+      hg.setAttribute("position", new T.BufferAttribute(new Float32Array(v), 3)); hg.setIndex([0, 1, 2, 3, 5, 4, 0, 4, 1, 0, 3, 4, 1, 5, 2, 1, 4, 5, 2, 3, 0, 2, 5, 3]);
+      hg = hg.toNonIndexed(); hg.computeVertexNormals(); hg.setAttribute("uv", new T.BufferAttribute(new Float32Array(hg.attributes.position.count * 2), 2)); muro.geo(hg);
+    });
+    // ventanas en los costados que dan a una calle (aplicadas sobre el muro: marco, vidrio y alféizar)
+    (op.laterales || []).forEach(function (lx) {
+      var sx = lx === "oeste" ? -1 : 1, xw = sx < 0 ? x0 : x1, nz = Math.max(1, Math.floor((zMax - zMin) / (3.4 * E)));
+      for (var pp = 0; pp < pisos; pp++) for (var k = 0; k < nz; k++) {
+        var zc3 = zMin + (zMax - zMin) * (k + 0.5) / nz, y0w = pp * hp + alf, y1w = y0w + hv, t3 = 0.07 * E, xo = xw + sx * 0.02 * E, xo2 = xw + sx * 0.1 * E;
+        var lot3 = frac(Math.sin(sem * 3.1 + (nVent++) * 78.233) * 43758.5453) < 0.35 ? luzC : vidrio;
+        lot3.caja(Math.min(xw, xo), y0w, zc3 - wv / 2, Math.max(xw, xo), y1w, zc3 + wv / 2);
+        marco.caja(Math.min(xw, xo2), y0w, zc3 - wv / 2 - t3, Math.max(xw, xo2), y1w, zc3 - wv / 2).caja(Math.min(xw, xo2), y0w, zc3 + wv / 2, Math.max(xw, xo2), y1w, zc3 + wv / 2 + t3)
+          .caja(Math.min(xw, xo2), y1w, zc3 - wv / 2 - t3, Math.max(xw, xo2), y1w + t3, zc3 + wv / 2 + t3);
+        piedra.caja(Math.min(xw, xw + sx * 0.18 * E), y0w - 0.1 * E, zc3 - wv / 2 - 0.1 * E, Math.max(xw, xw + sx * 0.18 * E), y0w, zc3 + wv / 2 + 0.1 * E);
+      }
+    });
     // canaleta y bajada de aguas (metal)
-    var metal = new Lote(m.metal), zc2 = zf + s * 0.42 * E;
+    var metal = LL(m.metal), zc2 = zf + s * 0.42 * E;
     var can = new T.CylinderGeometry(0.08 * E, 0.08 * E, x1 - x0 + 0.4 * E, 8); can.rotateZ(Math.PI / 2); can.translate((x0 + x1) / 2, H + 0.3 * E, zc2); metal.geo(can);
     var baj = new T.CylinderGeometry(0.05 * E, 0.05 * E, H + 0.3 * E, 8); baj.translate(x1 - 0.25 * E, (H + 0.3 * E) / 2, zf + s * 0.1 * E); metal.geo(baj);
+    if (op.lotes) return null;
     [muro, piedra, marco, vidrio, luzC, luzF, madera, techo, metal].forEach(function (l) { var mm = l.malla(); if (mm) g.add(mm); });
     return g;
   }
@@ -384,6 +443,35 @@
     g.add(malla);
     return g;
   }
+  /**
+   * Muchos árboles: 3 especies (distinta forma, tamaño y follaje) armadas una vez y repetidas con
+   * InstancedMesh (una sola orden de dibujo por pieza). lista: [{ x, y (suelo), z, alto (m), semilla }]
+   */
+  var especies = null;
+  function bosque(lista) {
+    var T = raiz.THREE, g = new T.Group();
+    if (!especies) especies = [
+      { alto: 7, semilla: 3, tono: "#C8DCB0", grosor: 0.24 },    // copa ancha (plátano oriental)
+      { alto: 8.5, semilla: 11, tono: "#B8D49A", grosor: 0.2 },  // alta y abierta (álamo)
+      { alto: 5.5, semilla: 23, tono: "#D4DDB0", grosor: 0.2 }   // baja y redonda (aromo)
+    ].map(function (e) {
+      var a = arbol({ x: 0, z: 0, alto: e.alto, semilla: e.semilla, tono: e.tono, grosor: e.grosor }), mallas = [];
+      a.children.forEach(function (c) { if (c.isMesh) mallas.push(c); });
+      return { alto: e.alto, mallas: mallas };
+    });
+    var grupos = especies.map(function () { return []; });
+    lista.forEach(function (t, i) { grupos[Math.abs(Math.round(t.semilla || i)) % especies.length].push(t); });
+    var o = new T.Object3D();
+    grupos.forEach(function (ts, k) {
+      if (!ts.length) return; var e = especies[k];
+      e.mallas.forEach(function (mm) {
+        var im = new T.InstancedMesh(mm.geometry, mm.material, ts.length); im.castShadow = true; im.receiveShadow = true;
+        ts.forEach(function (t, j) { var s = (t.alto || e.alto) / e.alto; o.position.set(t.x, t.y || 0, t.z); o.rotation.set(0, (t.semilla || j) * 2.39, 0); o.scale.set(s, s * (0.92 + 0.16 * frac((t.semilla || j) * 0.37)), s); o.updateMatrix(); im.setMatrixAt(j, o.matrix); });
+        im.computeBoundingSphere(); g.add(im);
+      });
+    });
+    return g;
+  }
   // El viento: desplaza los vértices según la altura (la base no se mueve) y el tiempo del reloj.
   function materialViento(mat, alto) {
     mat.customProgramCacheKey = function () { return "hojas-viento"; };
@@ -403,11 +491,12 @@
     op = op || {}; var T = raiz.THREE, m = materiales();
     var b = [], alto = (op.alto || 0.18) * E;
     for (var i = 0; i < 5; i++) { var a = i / 5 * Math.PI * 2, t = new T.PlaneGeometry(0.03 * E, alto, 1, 2); var pos = t.attributes.position; for (var j = 0; j < pos.count; j++) if (pos.getY(j) > 0) pos.setX(j, pos.getX(j) * 0.1); t.translate(0, alto / 2, 0); t.rotateZ(0.25); t.rotateY(a); t.translate(Math.cos(a) * 0.04 * E, 0, Math.sin(a) * 0.04 * E); b.push(t); }
-    var geo = T.mergeGeometries(b), im = new T.InstancedMesh(geo, m.pasto, puntos.length), o = new T.Object3D();
+    var mp = m.pasto; if (op.color) { mp = m.pasto.clone(); mp.color.set(op.color); }
+    var geo = T.mergeGeometries(b), im = new T.InstancedMesh(geo, mp, puntos.length), o = new T.Object3D();
     puntos.forEach(function (p, i) { o.position.set(p[0], p[1] || 0, p[2]); o.rotation.y = i * 2.4; o.scale.setScalar(0.7 + 0.6 * frac(i * 0.618)); o.updateMatrix(); im.setMatrixAt(i, o.matrix); });
     im.receiveShadow = true; return im;
   }
 
   M.Realista = { E: E, prepararRenderer: prepararRenderer, crearLuz: crearLuz, Lote: Lote, materiales: materiales, calle: calle,
-    edificio: edificio, arbol: arbol, pasto: pasto, sombraContacto: sombraContacto, viento: viento, ponerEstacion: ponerEstacion };
+    edificio: edificio, arbol: arbol, bosque: bosque, Lotes: Lotes, prepararPaso: prepararPaso, ladoTextura: ladoTextura, pasto: pasto, sombraContacto: sombraContacto, viento: viento, ponerEstacion: ponerEstacion };
 })(typeof window !== "undefined" ? window : globalThis);

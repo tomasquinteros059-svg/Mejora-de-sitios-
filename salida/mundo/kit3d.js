@@ -661,6 +661,7 @@
       },
       // Dibuja con la cámara pedida en el renderizador compartido (viewport de w×h píxeles)
       dibujar: function (renderer, cam, w, h) {
+        renderer.toneMapping = THREE.NoToneMapping; renderer.toneMappingExposure = 1;   // el estilo realista usa otro tono de cámara (mismo renderizador)
         camara.fov = cam.fov || 55; camara.aspect = w / h; camara.updateProjectionMatrix();
         camara.position.set(cam.pos[0], cam.pos[1], cam.pos[2]); camara.lookAt(cam.mira[0], cam.mira[1], cam.mira[2]);
         camara.updateMatrixWorld();

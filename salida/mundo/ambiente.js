@@ -40,8 +40,8 @@
           " float moja = uHum * mix(0.3, 1.0, hz);\n" +
           " float charco = " + (conCharcos ? "hz * smoothstep(0.6, 0.66, rM(vMP.xz * 0.035) * 0.65 + rM(vMP.xz * 0.13) * 0.35 + uCharcos * 0.42 - 0.18) * step(0.02, uCharcos)" : "0.0") + ";\n" +
           " diffuseColor.rgb *= mix(1.0, 1.0 - " + absorbe.toFixed(2) + ", moja) * mix(1.0, 0.45, charco);\n" +
-          " roughnessFactor = mix(roughnessFactor, 0.18, moja * 0.8);\n" +
-          " roughnessFactor = mix(roughnessFactor, 0.02, charco);")
+          " roughnessFactor = mix(roughnessFactor, 0.32, moja * 0.75);\n" +
+          " roughnessFactor = mix(roughnessFactor, 0.06, charco);")
         .replace("#include <normal_fragment_maps>",
           "#include <normal_fragment_maps>\n" +
           " if (charco > 0.01) {\n" +
@@ -95,24 +95,27 @@
     op = op || {}; var T = raiz.THREE, R = M.Realista, m = R.materiales(), g = new T.Group(), color = new T.Color(op.color || "#FFC27A");
     if (!matAmpolleta) matAmpolleta = new T.MeshStandardMaterial({ color: "#CFCAC0", emissive: color, emissiveIntensity: 0, roughness: 0.35 });
     var fierro = new R.Lote(m.fierro), vid = new R.Lote(matAmpolleta), alto = (op.alto || 4.6) * E;
-    var halos = [], manchas = [], matHalo = new T.SpriteMaterial({ map: halo(), color: color, blending: T.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 });
+    var posHalo = [], manchas = [], suelo = op.suelo || 0, matHalo = new T.PointsMaterial({ map: halo(), color: color, size: 2.2 * E, sizeAttenuation: true, blending: T.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 });
     var matMancha = new T.MeshBasicMaterial({ map: halo(), color: color, blending: T.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 });
     posiciones.forEach(function (p) {
-      var x = p[0], z = p[1], dz = p[2] || 0;   // dz: hacia dónde sale el brazo (±1 en z)
+      var x = p[0], z = p[1], dz = p[2] || 0, dx = p[3] || 0;   // dz, dx: hacia dónde sale el brazo (±1 en z o en x)
       var poste = new T.CylinderGeometry(0.06 * E, 0.1 * E, alto, 8); poste.translate(x, alto / 2, z); fierro.geo(poste);
       var base = new T.CylinderGeometry(0.16 * E, 0.2 * E, 0.5 * E, 8); base.translate(x, 0.25 * E, z); fierro.geo(base);
-      fierro.caja(x - 0.04 * E, alto - 0.08 * E, Math.min(z, z + dz * 0.9 * E), x + 0.04 * E, alto, Math.max(z, z + dz * 0.9 * E));
-      var lz = z + dz * 0.9 * E, ly = alto - 0.25 * E;
-      var cup = new T.ConeGeometry(0.3 * E, 0.28 * E, 10, 1, false); cup.translate(x, ly + 0.15 * E, lz); fierro.geo(cup);
-      var bulbo = new T.SphereGeometry(0.1 * E, 10, 8); bulbo.scale(1, 0.55, 1); bulbo.translate(x, ly + 0.04 * E, lz); vid.geo(bulbo);
-      var h = new T.Sprite(matHalo); h.position.set(x, ly - 0.05 * E, lz); h.scale.set(2.2 * E, 2.2 * E, 1); g.add(h); halos.push(h);
-      var mm = new T.Mesh(new T.PlaneGeometry(7 * E, 7 * E).rotateX(-Math.PI / 2), matMancha); mm.position.set(x, 0.17 * E, lz); mm.renderOrder = 2; g.add(mm); manchas.push(mm);
+      var lx = x + dx * 0.9 * E, lz = z + dz * 0.9 * E, ly = alto - 0.25 * E;
+      fierro.caja(Math.min(x, lx) - 0.04 * E, alto - 0.08 * E, Math.min(z, lz) - 0.04 * E, Math.max(x, lx) + 0.04 * E, alto, Math.max(z, lz) + 0.04 * E);
+      var cup = new T.ConeGeometry(0.3 * E, 0.28 * E, 10, 1, false); cup.translate(lx, ly + 0.15 * E, lz); fierro.geo(cup);
+      var bulbo = new T.SphereGeometry(0.1 * E, 10, 8); bulbo.scale(1, 0.55, 1); bulbo.translate(lx, ly + 0.04 * E, lz); vid.geo(bulbo);
+      posHalo.push(lx, ly - 0.05 * E, lz);
+      var pm = new T.PlaneGeometry(7 * E, 7 * E).rotateX(-Math.PI / 2); pm.translate(lx, suelo + 0.05, lz); manchas.push(pm);   // mancha de luz en el suelo
     });
+    var gh = new T.BufferGeometry(); gh.setAttribute("position", new T.BufferAttribute(new Float32Array(posHalo), 3));
+    var ph = new T.Points(gh, matHalo); ph.renderOrder = 6; g.add(ph);
+    var mmz = new T.Mesh(T.mergeGeometries(manchas), matMancha); mmz.renderOrder = 2; g.add(mmz);
     g.add(fierro.malla()); var mv = vid.malla(false); mv.castShadow = false; g.add(mv);
     // focos reales (los más cercanos al foco del jugador)
     var K = op.focos == null ? 4 : op.focos, focos = [];
-    for (var i = 0; i < K; i++) { var s = new T.SpotLight(color, 0, 16 * E, 1.05, 0.7, 1.6); s.castShadow = false; g.add(s); g.add(s.target); focos.push(s); }
-    var lugares = posiciones.map(function (p) { return [p[0], alto - 0.3 * E, p[1] + (p[2] || 0) * 0.9 * E]; });
+    for (var i = 0; i < K; i++) { var s = new T.SpotLight(color, 0, 24 * E, 1.2, 0.85, 1.35); s.castShadow = false; g.add(s); g.add(s.target); focos.push(s); }
+    var lugares = posiciones.map(function (p) { return [p[0] + (p[3] || 0) * 0.9 * E, alto - 0.3 * E, p[1] + (p[2] || 0) * 0.9 * E]; });
     /** noche: 0..1 (cuánto se encienden) · foco: {x, z} */
     function poner(noche, foco) {
       var k = Math.max(0, Math.min(1, (noche - 0.15) / 0.35));
@@ -121,7 +124,7 @@
       focos.forEach(function (s, i) {
         var o = orden[i]; if (!o || k <= 0) { s.intensity = 0; s.visible = false; return; }
         var l = lugares[o[1]]; s.visible = true; s.position.set(l[0], l[1], l[2]); s.target.position.set(l[0], 0, l[2]);
-        s.intensity = 520 * k;
+        s.intensity = 1100 * k;
       });
     }
     return { grupo: g, poner: poner };
@@ -162,8 +165,9 @@
     escena.fog.color.multiplyScalar(1 - 0.3 * amb.lluvia);   // con lluvia la bruma es gris, no blanca
     // el ojo se acostumbra a la noche: más exposición cuanto más oscuro (sin llegar a día)
     renderer.toneMappingExposure = 1 + 1.1 * I.oscuridad + 0.12 * amb.nubosidad * (1 - I.oscuridad);
-    var noche = Math.max(I.oscuridad, Math.min(1, (3 - I.altura) / 12) * 0.6, amb.nubosidad > 0.8 ? 0.2 : 0);
-    var V = materialesVentana(); V.calida.emissiveIntensity = 0.55 * noche; V.fria.emissiveIntensity = 0.35 * noche;
+    var noche = Math.max(I.oscuridad, Math.min(1, (3 - I.altura) / 12) * 0.6, amb.nubosidad > 0.8 ? 0.1 : 0);
+    var V = materialesVentana(); V.calida.emissiveIntensity = 0.42 * noche * noche; V.fria.emissiveIntensity = 0.3 * noche * noche;
+    escena.environmentIntensity = (escena.userData.envBase != null ? escena.userData.envBase : escena.environmentIntensity) * (1 - 0.4 * amb.lluvia);   // cielo de lluvia: menos reflejo brillante
     return noche;
   }
 
