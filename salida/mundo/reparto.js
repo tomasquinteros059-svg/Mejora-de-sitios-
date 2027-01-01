@@ -38,7 +38,8 @@
   var SERES = {
     cielo: { modelos: ["Female_Adult_14", "Male_Adult_13"], acc: "alas", aura: "oro" }, angel: { modelos: ["Female_Adult_14", "Male_Adult_13"], acc: "alas", aura: "oro" },
     infierno: { modelos: ["Male_Adult_09", "Female_Adult_04"], acc: "cuernos", aura: "rojo" }, demonio: { modelos: ["Male_Adult_09", "Female_Adult_04"], acc: "cuernos", aura: "rojo" },
-    guardian: { modelos: ["Police_Male_03"], acc: "luz", aura: "oro" }, alma: { modelos: ["Female_Adult_01", "Male_Adult_05", "Female_Adult_08", "Male_Adult_16"], acc: "luz", aura: "azul" }
+    guardian: { modelos: ["Police_Male_03"], acc: "cuernos", aura: "rojo" },   // guardián del infierno: uniforme oscuro y cuernos
+    alma: { modelos: ["Female_Adult_01", "Male_Adult_05", "Female_Adult_08", "Male_Adult_16"], acc: "luz", aura: "azul" }
   };
   // Tintes de ropa apagados (telas teñidas, no colores de dibujo animado)
   var PALETA = ["#5B6E8C", "#7A5238", "#5E7052", "#8A7A58", "#6A4A66", "#3E5660", "#8C5A4A", "#4A4A52", "#7C6E8E", "#5A6448"];
@@ -72,11 +73,12 @@
    */
   function ficha(a) {
     var L = a.L || {}, id = String(a.id != null ? a.id : idDeLook(L)), modelo, tipo, tinte = null, fuerza = 0.62, acc = null, encorvado = 0;
-    var esGuia = id === "guia" || /^og\d/.test(id), aura = esGuia ? "azul" : null, ser = /^ser:/.test(id) ? id.slice(4) : L.ser || null;
+    var esGuia = id === "guia" || id === "q" || /^og\d/.test(id), aura = esGuia ? "azul" : null;
+    var ser = /^ser:/.test(id) ? id.slice(4) : L.ser || (a.fantasma === "alma" ? "alma" : L.alas ? "angel" : L.cuernos ? (/^ch\d/.test(id) ? "guardian" : "demonio") : null);
     if (ser) {   // seres de las etapas: personas reales con plumas, cuernos o luz
       var S = SERES[ser] || SERES.alma; modelo = elegir(S.modelos, id); tipo = "ser"; acc = S.acc; aura = S.aura;
     } else if (esGuia) {
-      var Lg = id === "guia" && M.lookGuia ? M.lookGuia() : { fem: hash(id) % 2 === 0 };
+      var Lg = (id === "guia" || id === "q") && M.lookGuia ? M.lookGuia() : { fem: hash(id) % 2 === 0 };
       modelo = GUIAS[Lg.fem ? "f" : "m"]; tipo = "guia"; acc = "guia";
     } else if (id === "yo" || L === M.LOOK_JUGADOR) { modelo = protagonista(); tipo = "protagonista"; }
     else if (id === "presidente" || L === M.LOOK_PRESIDENTE) { modelo = "Police_Male_01"; tipo = "presidente"; tinte = "#5A1E2A"; fuerza = 0.8; }   // uniforme granate, sin insignias
@@ -94,10 +96,11 @@
     }
     if (ajustes[id]) { tinte = ajustes[id]; fuerza = 0.62; }   // ropa que se le cambió una vez para no repetir: la conserva (también en su retrato)
     var cat = CATALOGO[modelo] || { alto: 1.8 }, nino = cat.tipo === "nino" || cat.tipo === "nina";
+    if (tipo === "ser" && !acc) acc = null;
     var escala = nino ? 1 : (a.escala || 1);
     var alto = 7.6 * (cat.alto / 1.81) * escala;
     return { id: id, modelo: modelo, alto: alto, semilla: (hash(id) % 1000) / 1000, tinte: tinte, fuerzaTinte: fuerza, tipo: tipo,
-      accesorios: acc, espiritu: !!a.fantasma || (esGuia && a.fantasma !== false), encorvado: encorvado, aura: aura,
+      accesorios: acc, espiritu: !!a.fantasma, encorvado: encorvado, aura: aura,
       firma: modelo + "|" + (tinte || "") + "|" + (a.fantasma ? "f" : "") };
   }
 
@@ -159,26 +162,27 @@
     for (var y = 20; y < 250; y += 5) { c.beginPath(); c.moveTo(32, y); c.lineTo(8 + y * 0.02, y - 10); c.moveTo(32, y); c.lineTo(56 - y * 0.02, y - 10); c.stroke(); }
     c.strokeStyle = "#B8AC94"; c.lineWidth = 2; c.beginPath(); c.moveTo(32, 4); c.lineTo(32, 254); c.stroke();
     var t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace;
-    return (matPluma = new T.MeshStandardMaterial({ map: t, alphaTest: 0.5, side: T.DoubleSide, roughness: 0.85, emissive: "#3A3428", shadowSide: T.DoubleSide }));
+    return (matPluma = new T.MeshStandardMaterial({ map: t, alphaTest: 0.5, side: T.DoubleSide, roughness: 0.85, emissive: "#6A6252", shadowSide: T.DoubleSide }));
   }
   function alas(T) {
-    // dos filas de plumas (largas afuera, cortas encima) que nacen en el omóplato, plegadas hacia atrás y abajo
-    var g = new T.Group(), geo = new T.PlaneGeometry(0.16, 0.5); geo.translate(0, -0.25, 0); geo.rotateY(Math.PI / 2);
+    // Ejes (como colgar): x adelante, y arriba, z a la derecha. Cada pluma es un plano en el plano de la espalda
+    // (normal hacia atrás) que cuelga desde su base; se gira sobre el eje x para apuntar hacia afuera.
+    //   dirección de la pluma = (0, cos φ, lado·sen φ): φ pequeño = hacia arriba, φ = π/2 = al costado, φ > π/2 = hacia abajo.
+    var g = new T.Group(), geo = new T.PlaneGeometry(0.15, 0.5); geo.translate(0, -0.25, 0); geo.rotateY(Math.PI / 2);
     [-1, 1].forEach(function (sd) {
-      var ala = new T.Group(); ala.position.set(0, 0.12, sd * 0.1); ala.rotation.set(sd * 0.25, 0, 0); g.add(ala);
-      [[15, 1.0, 0], [11, 0.55, 0.012]].forEach(function (fila) {
+      [[16, 1.0, 0], [12, 0.6, 0.01], [9, 0.34, 0.02]].forEach(function (fila) {   // plumas largas, medianas y cubiertas
         for (var i = 0; i < fila[0]; i++) {
           var f = i / (fila[0] - 1), pl = new T.Mesh(geo, pluma(T)); pl.userData.propio = true;
-          var largo = fila[1] * (0.55 + 0.85 * Math.sin(Math.PI * (0.15 + 0.7 * f)));
-          var ang = -0.35 + f * 2.5;   // de arriba-afuera a abajo
+          var phi = 0.5 + f * 2.0, largo = fila[1] * (0.7 + 0.9 * Math.sin(Math.PI * (0.1 + 0.8 * f)));
+          var base = 0.06 + (0.1 + 0.55 * Math.sin(f * 1.5)) * (fila[1] > 0.5 ? 1 : 0.8);   // la base sigue el "brazo" del ala, del omóplato hacia afuera
           pl.scale.set(1, largo, 1);
-          pl.position.set(-0.03 - fila[2] - f * 0.02, 0.05 - f * 0.02, sd * (0.04 + Math.sin(f * 1.4) * 0.16));
-          pl.rotation.set(sd * -ang + sd * Math.PI, 0, 0); pl.rotateZ(0.35 + f * 0.3);
-          ala.add(pl);
+          pl.position.set(-0.05 - fila[2] - f * 0.015, 0.1 - f * 0.06, sd * base);
+          pl.rotation.set(Math.PI + sd * phi, 0, 0);
+          g.add(pl);
         }
       });
     });
-    return g;
+    g.scale.setScalar(0.8); return g;
   }
   function cuerno(T, sd) {
     var g = new T.Group(), m = new T.MeshStandardMaterial({ color: "#3A2A22", roughness: 0.55 });

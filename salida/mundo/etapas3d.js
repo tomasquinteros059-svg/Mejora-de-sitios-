@@ -32,13 +32,64 @@
     return function () { a = (a + 0x6D2B79F5) >>> 0; var t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   }
 
+  // ── Estilo: pintado (Kit3D) o realista (KitReal, misma interfaz) ──
+  //  En el realista, árboles, nubes y rocas se juntan y se arman al final (árboles de verdad
+  //  instanciados, nubes de bruma con volumen, rocas irregulares). Nada cambia de lugar.
+  var REAL = null;
+  function kit(THREE, op) {
+    var real = !!(M.usarRealista && M.usarRealista() && M.KitReal && M.Realista);
+    REAL = real ? { arboles: [], nubes: [] } : null;
+    if (real) op.estacion = false;   // las etapas no cambian con las estaciones (el bosque es dorado siempre)
+    return (real ? M.KitReal : M.Kit3D).crear(THREE, PALETA, op);
+  }
+  function terminar(K) {
+    if (!REAL) return K;
+    var THREE = K.THREE;
+    if (REAL.arboles.length) K.escena.add(M.Realista.bosque(REAL.arboles));
+    if (REAL.nubes.length) K.escena.add(nubesReales(THREE, REAL.nubes));
+    REAL = null; return K;
+  }
+  // Nube realista: varias "bocanadas" de bruma (sprites) con luz arriba y sombra abajo
+  var texNube = null;
+  function nubesReales(THREE, lista) {
+    if (!texNube) {   // bruma: ruido fractal (fbm) recortado por una caída redonda → bordes deshilachados, luz arriba
+      var N = 128, cv = document.createElement("canvas"); cv.width = cv.height = N; var c = cv.getContext("2d"), img = c.createImageData(N, N), X = M.Texturas;
+      for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+        var dx = (x - N / 2) / (N / 2), dy = (y - N * 0.55) / (N * 0.42), rr = Math.sqrt(dx * dx + dy * dy);
+        var f = X ? X.fbm(x / N * 3, y / N * 3, 5, 3, 7) : 0.5, a = Math.max(0, Math.min(1, (1 - rr) * 1.6 + (f - 0.5) * 1.8 - 0.15));
+        var luz = 0.78 + 0.22 * Math.max(0, Math.min(1, 1 - (y / N - 0.25) * 1.6)) + (f - 0.5) * 0.1, k = (y * N + x) * 4;
+        img.data[k] = 255 * Math.min(1, luz); img.data[k + 1] = 255 * Math.min(1, luz); img.data[k + 2] = 255 * Math.min(1, luz * 1.04); img.data[k + 3] = 255 * a * a * 0.85;
+      }
+      c.putImageData(img, 0, 0); texNube = new THREE.CanvasTexture(cv); texNube.colorSpace = THREE.SRGBColorSpace;
+    }
+    var grupo = new THREE.Group(), mat = new THREE.SpriteMaterial({ map: texNube, transparent: true, depthWrite: false, color: "#FFFFFF", fog: true });
+    lista.forEach(function (n, i) {
+      var x = n[0], y = n[1], z = n[2], s = n[3];
+      [[0, 0, 0, 1], [-1.1, -0.15, 0.3, 0.8], [1.2, -0.1, -0.2, 0.85], [0.3, 0.35, 0.1, 0.7], [-0.5, 0.1, -0.4, 0.75], [0.8, 0.2, 0.5, 0.6]].forEach(function (b, j) {
+        var sp = new THREE.Sprite(mat); sp.position.set(x + b[0] * s, y + b[1] * s + s * 0.4, z + b[2] * s);
+        var t = s * 3.2 * b[3]; sp.scale.set(t * 1.6, t, 1); grupo.add(sp);
+      });
+    });
+    grupo.renderOrder = 3; return grupo;
+  }
+
+  // Promedia las normales de los vértices que están en el mismo lugar (superficie lisa sin unir la malla)
+  function normalesSuaves(g) {
+    var p = g.attributes.position, n = g.attributes.normal, suma = {}, k, i;
+    function clave(i) { return Math.round(p.getX(i) * 1e3) + "," + Math.round(p.getY(i) * 1e3) + "," + Math.round(p.getZ(i) * 1e3); }
+    for (i = 0; i < p.count; i++) { k = clave(i); var s = suma[k] || (suma[k] = [0, 0, 0]); s[0] += n.getX(i); s[1] += n.getY(i); s[2] += n.getZ(i); }
+    for (i = 0; i < p.count; i++) { var v = suma[clave(i)], l = Math.hypot(v[0], v[1], v[2]) || 1; n.setXYZ(i, v[0] / l, v[1] / l, v[2] / l); }
+    n.needsUpdate = true;
+  }
   // ── Piezas de decorado reutilizables ──
   function arbol(L, x, z, tronco, copa, alto) {
+    if (REAL) { REAL.arboles.push({ x: x, z: z, alto: alto / 4.2, semilla: Math.round(x * 3 + z * 7), tono: copa }); return; }
     L.tronco(x, 0, z, 0.6, 0.95, alto * 0.55, tronco, 7);
     L.esfera(x, alto * 0.72, z, alto * 0.36, copa, 0.5);
     L.esfera(x + alto * 0.18, alto * 0.56, z + 0.6, alto * 0.26, copa, 0.5);
   }
   function pino(L, x, z, alto) {
+    if (REAL) { REAL.arboles.push({ x: x, z: z, alto: alto / 4.2, semilla: 1 + 3 * Math.round(x + z), tono: "#3A5A34" }); return; }   // especie alta y oscura
     L.tronco(x, 0, z, 0.5, 0.7, alto * 0.25, "#4A3220", 6);
     L.cono(x, alto * 0.2, z, alto * 0.3, alto * 0.8, "#2F5A3A", true, 7);
   }
@@ -48,8 +99,18 @@
     L.caja(x + 0.6, alto * 0.38, z - 0.45, 1.6, 0.9, 0.9, v); L.cilindro(x + 2.0, alto * 0.38, z, 0.55, 0.55, alto * 0.34, v, true, 7);
     L.caja(x - 2.2, alto * 0.5, z - 0.45, 1.6, 0.9, 0.9, v); L.cilindro(x - 2.0, alto * 0.5, z, 0.5, 0.5, alto * 0.28, v, true, 7);
   }
-  function roca(THREE, L, x, z, r, c) { var g = new THREE.DodecahedronGeometry(r, 0); g.scale(1.3, 0.75, 1); g.translate(x, r * 0.35, z); L.forma(g, c, true); }
+  function roca(THREE, L, x, z, r, c) {
+    var g = new THREE.DodecahedronGeometry(r, REAL ? 2 : 0);
+    if (REAL) {   // roca irregular: cada vértice se empuja según un ruido que depende de su dirección
+      var p = g.attributes.position, v = new THREE.Vector3();
+      for (var i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); var k = 1 + 0.22 * Math.sin(v.x * 2.1 + x) * Math.cos(v.y * 1.7 + z) + 0.1 * Math.sin(v.z * 4.3 + v.x * 3.1); v.multiplyScalar(k); p.setXYZ(i, v.x, v.y, v.z); }
+      g.computeVertexNormals(); normalesSuaves(g);
+      c = "#" + new THREE.Color(c).lerp(new THREE.Color("#7A6A58"), 0.45).multiplyScalar(0.78).getHexString();   // piedra: más cálida y menos clara
+    }
+    g.scale(1.3, 0.75, 1); g.translate(x, r * 0.35, z); L.forma(g, c, true);
+  }
   function nube(L, x, y, z, s) {
+    if (REAL) { REAL.nubes.push([x, y, z, s]); return; }
     L.esfera(x, y, z, s, "#FFFFFF", 0.5, 1.4, 0.75, 1);
     L.esfera(x - s * 1.1, y - s * 0.15, z + 0.3, s * 0.75, "#FFFFFF", 0.5, 1.3, 0.75, 1);
     L.esfera(x + s * 1.2, y - s * 0.1, z - 0.2, s * 0.8, "#FFFFFF", 0.5, 1.3, 0.75, 1);
@@ -85,7 +146,7 @@
   //  d = { REG, RW, puntos: [{x}], puertas: [{x}], faroX }
   // =========================================================
   function libre(THREE, d) {
-    var K = M.Kit3D.crear(THREE, PALETA, { niebla: [170, 720] });
+    var K = kit(THREE, { niebla: [170, 720] });
     var L = new K.Lote(), B = new K.Lote(), Bt = new K.Lote(), r = azar(2121), RWs = d.RW * S, n = d.REG.length, x, mojados = [];
     d.REG.forEach(function (R, i) {
       var x0 = i * RWs, x1 = x0 + RWs, e0 = i === 0 ? -300 : 0, e1 = i === n - 1 ? 300 : 0;
@@ -96,7 +157,7 @@
       if (R.kind === "oro" || R.kind === "rojo") {
         var tc = R.kind === "oro" ? "#7A4A2A" : "#5A1E2A", bc = R.kind === "oro" ? "#D9A520" : "#A8283E";
         for (x = x0 + 3; x < x1; x += 6 + r() * 6) arbol(L, x, -14 - r() * 60, tc, bc, 14 + r() * 9);
-        for (x = x0 + 9; x < x1; x += 14 + r() * 12) L.esfera(x, 0.8, 13 + r() * 20, 2 + r() * 1.5, bc, 0.4, 1.3, 0.75, 1);   // arbustos bajos al sur: no tapan la cámara de costado
+        for (x = x0 + 9; x < x1; x += 14 + r() * 12) { if (REAL) REAL.arboles.push({ x: x, z: 13 + r() * 20, alto: 1.3 + r() * 0.6, semilla: 2 + 3 * Math.round(x), tono: bc }); else L.esfera(x, 0.8, 13 + r() * 20, 2 + r() * 1.5, bc, 0.4, 1.3, 0.75, 1); }   // arbustos bajos al sur: no tapan la cámara de costado
         for (x = x0 + 20; x < x1; x += 45) roca(THREE, L, x + r() * 10, -12 - r() * 4, 2 + r() * 1.5, "#B9B6B0");
         // fase 7: pasto y flores del bosque (fuera del sendero) y luciérnagas entre los árboles
         var mat7 = [], luc7 = [];
@@ -166,7 +227,7 @@
       portal.visible = !!e.portal; if (e.portal) { var p = 1 + Math.sin(e.t * 3) * 0.04; portal.scale.set(1, p, p); matPortal.opacity = 0.6 + Math.sin(e.t * 2) * 0.15; }
       matPuerta.opacity = 0.3 + Math.sin(e.t * 3) * 0.1;
     };
-    return K;
+    return terminar(K);
   }
 
   // =========================================================
@@ -174,7 +235,7 @@
   //  d = { E3R, RW, puertas: [{x}], orbes: [{x, y, kind}] }
   // =========================================================
   function cielo(THREE, d) {
-    var K = M.Kit3D.crear(THREE, PALETA, { niebla: [150, 640], clima: false });   // mundo de fantasía: sin lluvia ni estaciones
+    var K = kit(THREE, { niebla: [150, 640], clima: false });   // mundo de fantasía: sin lluvia ni estaciones
     var L = new K.Lote(), B = new K.Lote(), F = Fuegos(K), r = azar(3333), RWs = d.RW * S, n = d.E3R.length, x, z;
     var bruma = [];
     d.E3R.forEach(function (R, i) {
@@ -189,6 +250,7 @@
       } else if (R.kind === "limbo") {
         for (x = x0 + 4; x < x1; x += 12 + r() * 10) {
           z = -14 - r() * 45; var h = 18 + r() * 10;
+          if (REAL) { REAL.arboles.push({ x: x, z: z, alto: h / 4.2 * 0.8, semilla: 1 + 3 * Math.round(x), tono: "#A8A6AE" }); continue; }   // árboles de ceniza
           L.cilindro(x, 0, z, 0.8, 1.2, h, "#8C8A92", true, 7);
           [[0.7, 0.55], [-0.8, 0.72]].forEach(function (b) { var g = new THREE.CylinderGeometry(0.35, 0.5, 7, 5); g.translate(0, 3.5, 0); g.rotateZ(b[0]); g.translate(x, h * b[1], z); L.forma(g, "#8C8A92", true); });
         }
@@ -247,7 +309,7 @@
       var u = Math.max(0, Math.min(n - 1, cam.mira[0] / RWs - 0.5)), i0 = Math.floor(u), i1 = Math.min(n - 1, i0 + 1), f = u - i0;
       return { cenit: new THREE.Color(d.E3R[i0].sky[0]).lerp(new THREE.Color(d.E3R[i1].sky[0]), f), horizonte: new THREE.Color(d.E3R[i0].sky[1]).lerp(new THREE.Color(d.E3R[i1].sky[1]), f) };
     };
-    return K;
+    return terminar(K);
   }
 
   // =========================================================
@@ -255,7 +317,7 @@
   //  d = { ISL, DW, DH, CASAS: [colores] }
   // =========================================================
   function dios(THREE, d) {
-    var K = M.Kit3D.crear(THREE, PALETA, { niebla: [220, 900], clima: false });   // mundo de fantasía: sin lluvia ni estaciones
+    var K = kit(THREE, { niebla: [220, 900], clima: false });   // mundo de fantasía: sin lluvia ni estaciones
     var L = new K.Lote(), B = new K.Lote(), F = Fuegos(K), r = azar(55), W = d.DW * S, H = d.DH * S, i;
     // mar de nubes, muy abajo
     L.caja(-700, -46, -700, W + 1400, 2, H + 1400, "#E8D4E0");
@@ -286,7 +348,7 @@
     estrellas.frustumCulled = false; K.escena.add(estrellas);
     K.cieloPropio = function () { return { cenit: "#2B3A78", horizonte: "#E9A27A" }; };
     K.ponerEtapa = function (e) { F.animar(e.t); };
-    return K;
+    return terminar(K);
   }
 
   // =========================================================
@@ -294,7 +356,7 @@
   //  d = { GW, GH, salas: [{x,y,w,h,name,piso}], muros: [...], camaras: [{x,y}], placas, escucha, boveda, torre, decreto }
   // =========================================================
   function gobierno(THREE, d) {
-    var K = M.Kit3D.crear(THREE, PALETA, { niebla: [260, 1300] });
+    var K = kit(THREE, { niebla: [260, 1300] });
     var L = new K.Lote(), W = d.GW * S, H = d.GH * S;
     L.caja(-500, -2, -500, W + 1000, 2, H + 1000, "#5A4A3A");
     // piso de baldosas (una textura pequeña que se repite)
@@ -351,7 +413,7 @@
       placas.forEach(function (m) { m.visible = e.placas !== null; m.material = matPlaca[e.placas ? 1 : 0]; });
       escucha.visible = e.escucha;
     };
-    return K;
+    return terminar(K);
   }
 
   M.Etapas3D = { libre: libre, cielo: cielo, dios: dios, gobierno: gobierno, ESCALA: S, PROFUNDIDAD: PROF };

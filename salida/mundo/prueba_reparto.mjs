@@ -47,12 +47,16 @@ ok(vecinos.every((a, i) => antes[i].tipo !== "ladron"), "ningún vecino común q
 
 // 3 · guía: persona con antiparras y tanque, presencia translúcida, nunca el cuerpo del protagonista
 const g = R.ficha({ id: "guia", L: {}, fantasma: true }), og = R.ficha({ id: "og1", L: {}, fantasma: true });
-ok(g.accesorios === "guia" && g.espiritu && g.aura === "azul" && cat[g.modelo].tipo === "guia", "el guía lleva antiparras y tanque, y se ve como presencia azul");
+ok(g.accesorios === "guia" && g.espiritu && !R.ficha({ id: "guia", L: {} }).espiritu && g.aura === "azul" && cat[g.modelo].tipo === "guia", "el guía lleva antiparras y tanque, y se ve como presencia azul");
 ok(og.espiritu && og.accesorios === "guia", "los otros guías también");
 ok(!Object.values(R.PROTAGONISTAS).includes(g.modelo), "el guía no usa el cuerpo del protagonista");
 const ang = R.ficha({ id: "ser:cielo", L: {}, fantasma: true }), dem = R.ficha({ id: "ser:infierno", L: {}, fantasma: true });
 ok(ang.accesorios === "alas" && ang.aura === "oro" && dem.accesorios === "cuernos" && dem.aura === "rojo", "ángel con plumas y luz dorada; demonio con cuernos y luz roja");
 
+// seres de las etapas, reconocidos por su look (alas, cuernos) o por ser almas
+const sa = R.ficha({ id: "s1", L: { alas: true, halo: true } }), sd = R.ficha({ id: "s2", L: { cuernos: true } }), sg = R.ficha({ id: "ch0", L: { cuernos: true } }), sal = R.ficha({ id: "s3", L: {}, fantasma: "alma" });
+ok(sa.accesorios === "alas" && sd.accesorios === "cuernos" && sg.accesorios === "cuernos" && sg.modelo !== sd.modelo && sal.espiritu && sal.accesorios === "luz", "ángel, demonio, guardián y alma de las etapas");
+ok(R.ficha({ id: "q", L: {} }).tipo === "guia", "el guía del gobierno (q) también es el guía");
 // 4 · nunca dos personas iguales juntas: distinguir cambia la ropa de la segunda, y la conserva
 const grupo = vecinos.slice(0, 18).map(a => R.ficha(a)); R.distinguir(grupo);
 const firmas = grupo.map(f => f.firma);

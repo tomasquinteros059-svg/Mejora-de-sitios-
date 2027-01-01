@@ -457,7 +457,7 @@
     ].map(function (e) {
       var a = arbol({ x: 0, z: 0, alto: e.alto, semilla: e.semilla, tono: e.tono, grosor: e.grosor }), mallas = [];
       a.children.forEach(function (c) { if (c.isMesh) mallas.push(c); });
-      return { alto: e.alto, mallas: mallas };
+      return { alto: e.alto, mallas: mallas, tono: e.tono };
     });
     var grupos = especies.map(function () { return []; });
     lista.forEach(function (t, i) { grupos[Math.abs(Math.round(t.semilla || i)) % especies.length].push(t); });
@@ -467,6 +467,12 @@
       e.mallas.forEach(function (mm) {
         var im = new T.InstancedMesh(mm.geometry, mm.material, ts.length); im.castShadow = true; im.receiveShadow = true;
         ts.forEach(function (t, j) { var s = (t.alto || e.alto) / e.alto; o.position.set(t.x, t.y || 0, t.z); o.rotation.set(0, (t.semilla || j) * 2.39, 0); o.scale.set(s, s * (0.92 + 0.16 * frac((t.semilla || j) * 0.37)), s); o.updateMatrix(); im.setMatrixAt(j, o.matrix); });
+        // tono propio de las hojas (el bosque dorado, el bosque rojo): color por instancia, solo en las hojas
+        if (hojasMats.indexOf(mm.material) >= 0 && ts.some(function (t) { return t.tono; })) {
+          var cb = new T.Color(e.tono || "#C8DCB0").multiply(new T.Color("#7A9A5A")), ct = new T.Color();   // color del material × color medio de la textura de hojas
+          ts.forEach(function (t, j) { ct.set(t.tono || cb); ct.r /= Math.max(cb.r, 0.05); ct.g /= Math.max(cb.g, 0.05); ct.b /= Math.max(cb.b, 0.05); im.setColorAt(j, ct); });
+          im.instanceColor.needsUpdate = true;
+        }
         im.computeBoundingSphere(); g.add(im);
       });
     });
