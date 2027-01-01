@@ -26,15 +26,7 @@
 (function (raiz) {
   var M = raiz.Mundo = raiz.Mundo || {};
 
-  // Colores del cielo y de la luz según la altura del sol (interpolación continua, sin saltos)
-  var CIELO = [ // [altura del sol, cénit, horizonte]
-    [-18, "#05060F", "#0A0C1E"], [-12, "#0B1030", "#1E1838"], [-6, "#1E2456", "#5A3A70"], [0, "#3A3F86", "#E07A6A"],
-    [6, "#4F74C2", "#F4B27A"], [15, "#4A8FD8", "#CFE3F2"], [35, "#3E86D6", "#BFE0F5"]
-  ];
-  var LUZ = [ // [altura, color de la luz directa, intensidad directa, intensidad del cielo]
-    [-18, "#3A4A8A", 0, 0.75], [-6, "#5A5AA0", 0, 0.9], [0, "#FF7A3A", 0, 1.0], [4, "#FF9A50", 0.9, 1.0],
-    [10, "#FFC680", 1.7, 1.0], [25, "#FFF0D8", 2.3, 1.15], [60, "#FFFFFF", 2.6, 1.2]
-  ];
+  // Los colores del cielo y de la luz salen de Mundo.Iluminacion (luz.js), según la altura del sol.
 
   // Colores de las figuras especiales (el resto sale del "look" de cada persona)
   var TONOS_FANTASMA = {
@@ -49,15 +41,6 @@
   function crear(THREE, paleta, op) {
     op = op || {};
     var col = new THREE.Color();
-    function lerpTabla(tabla, alt, i) {
-      if (alt <= tabla[0][0]) return tabla[0][i];
-      for (var k = 1; k < tabla.length; k++) if (alt <= tabla[k][0]) {
-        var a = tabla[k - 1], b = tabla[k], f = (alt - a[0]) / (b[0] - a[0]);
-        if (typeof a[i] === "number") return a[i] + (b[i] - a[i]) * f;
-        return new THREE.Color(a[i]).lerp(new THREE.Color(b[i]), f);
-      }
-      return tabla[tabla.length - 1][i];
-    }
     function colorDe(x) { return x instanceof THREE.Color ? x : new THREE.Color(x); }
 
     // Rampa de 3 tonos: sombra, base, luz
@@ -132,11 +115,26 @@
     }
 
     // ── Cielo: cúpula con degradado (cénit → horizonte) que acompaña a la cámara ──
+    //  El horizonte no es de un solo color: del lado del sol es más cálido (horizonteSol) y del lado
+    //  opuesto más frío o, en el crepúsculo, rosado. Alrededor del sol hay un halo (resplandor).
     var matCielo = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { cenit: { value: new THREE.Color("#4A8FD8") }, horizonte: { value: new THREE.Color("#CFE3F2") } },
+      uniforms: { cenit: { value: new THREE.Color("#4A8FD8") }, horizonte: { value: new THREE.Color("#CFE3F2") }, horizonteSol: { value: new THREE.Color("#E4EEF2") },
+        halo: { value: new THREE.Color("#FFFFFF") }, haloFuerza: { value: 0.2 }, dirSol: { value: new THREE.Vector3(0, 1, 0) } },
       vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-      fragmentShader: "uniform vec3 cenit; uniform vec3 horizonte; varying vec3 vP; void main(){ float h = clamp(vP.y, -0.2, 1.0); float k = pow(max(h,0.0), 0.55); gl_FragColor = vec4(mix(horizonte, cenit, k), 1.0); }"
+      fragmentShader: [
+        "uniform vec3 cenit; uniform vec3 horizonte; uniform vec3 horizonteSol; uniform vec3 halo; uniform float haloFuerza; uniform vec3 dirSol; varying vec3 vP;",
+        "void main(){",
+        "  vec3 d = normalize(vP); float h = clamp(d.y, -0.2, 1.0);",
+        "  float lado = dot(normalize(d.xz + vec2(1e-5)), normalize(dirSol.xz + vec2(1e-5))) * 0.5 + 0.5;",   // 1 = mirando hacia el sol
+        "  vec3 hor = mix(horizonte, horizonteSol, pow(lado, 2.2));",
+        "  vec3 c = mix(hor, cenit, pow(max(h, 0.0), 0.55));",
+        "  float cs = max(dot(d, normalize(dirSol)), 0.0);",
+        "  c += halo * haloFuerza * (pow(cs, 6.0) * 0.55 + pow(cs, 70.0) * 0.9);",
+        "  if (d.y < 0.0) c = mix(c, hor * 0.6, clamp(-d.y * 4.0, 0.0, 1.0));",
+        "  gl_FragColor = vec4(c, 1.0);",
+        "  #include <colorspace_fragment>",
+        "}"].join("\n")
     });
     var cupula = new THREE.Mesh(new THREE.SphereGeometry(3000, 24, 12), matCielo); cupula.renderOrder = -1; cupula.frustumCulled = false; escena.add(cupula);
     var discoSol = (function () {
@@ -156,8 +154,8 @@
     var sc = sol.shadow.camera; sc.left = -170; sc.right = 170; sc.top = 170; sc.bottom = -170; sc.near = 10; sc.far = 1400;
     escena.add(sol, sol.target);
     var haciaSol = new THREE.Vector3(0, 1, 0), nocheK = 0;
-    var cieloReal = { cenit: new THREE.Color("#4A8FD8"), horizonte: new THREE.Color("#CFE3F2") };
-    var tmpA = new THREE.Color(), tmpB = new THREE.Color();
+    var cieloReal = { cenit: new THREE.Color("#4A8FD8"), horizonte: new THREE.Color("#CFE3F2"), horizonteSol: new THREE.Color("#E4EEF2") };
+    var tmpA = new THREE.Color(), tmpB = new THREE.Color(), tmpC = new THREE.Color(), adelante = new THREE.Vector3(), luzActual = null, azulNoche = new THREE.Color("#4A5A9A");
 
     // ── Figuras (personas): piernas y brazos que se mueven, contorno por casco invertido ──
     var matFig = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: rampa });
@@ -257,16 +255,19 @@
       cieloPropio: null,      // función (cam) → { cenit, horizonte } para las etapas de fantasía
       // Luz y cielo desde la posición del sol (se llama solo cuando el reloj avanzó lo suficiente)
       ponerLuz: function (posSol, foto) {
-        var alt = posSol.altura;
-        cieloReal.cenit.copy(colorDe(lerpTabla(CIELO, alt, 1))); cieloReal.horizonte.copy(colorDe(lerpTabla(CIELO, alt, 2)));
-        matCielo.uniforms.cenit.value.copy(cieloReal.cenit); matCielo.uniforms.horizonte.value.copy(cieloReal.horizonte);
-        escena.fog.color.copy(cieloReal.horizonte);
-        sol.color.copy(colorDe(lerpTabla(LUZ, alt, 1))); sol.intensity = lerpTabla(LUZ, alt, 2);
-        cielo.color.copy(cieloReal.cenit).lerp(cieloReal.horizonte, 0.35); cielo.groundColor.set(paleta.suelo || "#6A5E52").multiplyScalar(0.8); cielo.intensity = lerpTabla(LUZ, alt, 3);
-        haciaSol.set(posSol.hacia.este, posSol.hacia.arriba, posSol.hacia.sur).normalize();
+        var I = luzActual = M.Iluminacion.calcular(posSol), alt = posSol.altura;
+        cieloReal.cenit.set(I.cenit); cieloReal.horizonte.set(I.horizonte); cieloReal.horizonteSol.set(I.horizonteSol);
+        var u = matCielo.uniforms;
+        u.cenit.value.copy(cieloReal.cenit); u.horizonte.value.copy(cieloReal.horizonte); u.horizonteSol.value.copy(cieloReal.horizonteSol);
+        u.halo.value.set(I.halo); u.haloFuerza.value = I.haloFuerza;
+        sol.color.set(I.luz); sol.intensity = I.intensidad;                                     // luz directa: hace el lado iluminado y las sombras
+        cielo.color.copy(cieloReal.cenit).lerp(cieloReal.horizonte, 0.35);                      // luz del cielo: pinta las zonas en sombra
+        cielo.color.lerp(azulNoche, 0.55 * I.oscuridad + (I.intensidad > 0 ? 0 : 0.15));         // de noche el ojo se adapta: queda un azul tenue, no negro
+        cielo.groundColor.set(paleta.suelo || "#6A5E52").multiplyScalar(0.8); cielo.intensity = I.intensidadCielo;
+        haciaSol.set(posSol.hacia.este, posSol.hacia.arriba, posSol.hacia.sur).normalize(); u.dirSol.value.copy(haciaSol);
         nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
         mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
-        discoSol.visible = alt > -3; discoSol.material.color.copy(sol.color).lerp(new THREE.Color("#FFFFFF"), 0.4);
+        discoSol.visible = I.discoVisible; discoSol.material.color.set(I.discoColor); discoSol.scale.setScalar(420 * I.discoTam);
         K.alLuz.forEach(function (f) { f(posSol, foto, nocheK); });
       },
       // Actores visibles en ESTE entorno (el juego ya filtró quién puede verse)
@@ -294,12 +295,18 @@
         camara.updateMatrixWorld();
         cupula.position.copy(camara.position);
         discoSol.position.copy(camara.position).addScaledVector(haciaSol, 2400);
+        // hacia dónde mira la cámara respecto del sol: la niebla toma el color del horizonte de ESE lado
+        adelante.set(cam.mira[0] - cam.pos[0], 0, cam.mira[2] - cam.pos[2]);
+        var hs = Math.hypot(haciaSol.x, haciaSol.z), la = adelante.length(), lado = 0.5;      // 1 = mirando al sol, 0 = de espaldas
+        if (la > 1e-6 && hs > 1e-6) lado = ((adelante.x * haciaSol.x + adelante.z * haciaSol.z) / (la * hs)) * 0.5 + 0.5;
         if (K.cieloPropio) {   // cielo de fantasía: su color, aclarado u oscurecido por la hora
           var cp = K.cieloPropio(cam), luz = 0.42 + 0.58 * (1 - nocheK);
           tmpA.copy(colorDe(cp.cenit)).multiplyScalar(luz).lerp(cieloReal.cenit, 0.18);
           tmpB.copy(colorDe(cp.horizonte)).multiplyScalar(luz).lerp(cieloReal.horizonte, 0.18);
-          matCielo.uniforms.cenit.value.copy(tmpA); matCielo.uniforms.horizonte.value.copy(tmpB); escena.fog.color.copy(tmpB);
-        }
+          tmpC.copy(colorDe(cp.horizonte)).multiplyScalar(luz).lerp(cieloReal.horizonteSol, 0.3);
+          matCielo.uniforms.cenit.value.copy(tmpA); matCielo.uniforms.horizonte.value.copy(tmpB); matCielo.uniforms.horizonteSol.value.copy(tmpC);
+          escena.fog.color.copy(tmpB).lerp(tmpC, Math.pow(lado, 2.2));
+        } else escena.fog.color.copy(cieloReal.horizonte).lerp(cieloReal.horizonteSol, Math.pow(lado, 2.2));
         // la sombra sigue a lo que se mira: cubre ~340 unidades alrededor
         var fx = cam.mira[0], fz = cam.mira[2];
         sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaSol.x * 700, haciaSol.y * 700, fz + haciaSol.z * 700);
@@ -321,10 +328,11 @@
         return { x: (vec.x + 1) / 2, y: (1 - vec.y) / 2 };
       },
       noche: function () { return nocheK; },
+      luz: function () { return luzActual; },
       sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
     };
     return K;
   }
 
-  M.Kit3D = { crear: crear, CIELO: CIELO, LUZ: LUZ };
+  M.Kit3D = { crear: crear };
 })(typeof window !== "undefined" ? window : globalThis);

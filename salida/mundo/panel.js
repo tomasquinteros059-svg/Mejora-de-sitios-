@@ -28,7 +28,8 @@
   function solTxt(f, cfg) {
     var p = M.Sol.posicion(f, cfg.latitud, cfg.diasPorAnio), dirs = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
     var dd = M.Sol.duracionDelDia(f.diaDelAnio, cfg.latitud, cfg.diasPorAnio);
-    return "Sol: altura " + p.altura.toFixed(1) + "° · hacia el " + dirs[Math.round(p.azimut / 45) % 8] + " (" + p.azimut.toFixed(0) + "°) · día de " + Math.floor(dd) + " h " + Math.round((dd % 1) * 60) + " min\n";
+    return "Sol: altura " + p.altura.toFixed(1) + "° · hacia el " + dirs[Math.round(p.azimut / 45) % 8] + " (" + p.azimut.toFixed(0) + "°) · día de " + Math.floor(dd) + " h " + Math.round((dd % 1) * 60) + " min\n" +
+      (M.Iluminacion ? "Luz: " + M.Iluminacion.calcular(p).tramo + "\n" : "");
   }
   class PanelPrueba {
     /**

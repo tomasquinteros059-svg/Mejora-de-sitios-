@@ -5432,6 +5432,95 @@ void main() {
   M.Camaras3D = { colocar: colocar, cardinal: cardinal, MODOS: MODOS };
 })(typeof window !== "undefined" ? window : globalThis);
 
+/* ── mundo/luz.js ── */
+/* =========================================================
+ *  Salida · Mundo — Iluminacion: el color del cielo y de la luz según el sol
+ *
+ *  Función pura: recibe la posición del sol (sol.js) y devuelve TODOS los
+ *  colores e intensidades del momento. La usan el 3D (kit3d.js) y las vistas
+ *  2D del juego, así que las dos cuentan la misma hora.
+ *
+ *  Tramos (altura del sol sobre el horizonte):
+ *   sol alto (> 25°)      luz casi blanca e intensa, cielo azul
+ *   sol bajo (0° a 10°)   luz dorada → naranja-rojiza y más débil; horizonte
+ *                         cálido del lado del sol, cénit todavía frío
+ *   crepúsculo civil      (0° a −6°) sin luz directa: rosados y violetas,
+ *                         después azul; del lado opuesto al sol asoma una
+ *                         franja rosada ("cinturón de Venus")
+ *   crepúsculo náutico y astronómico (−6° a −18°): oscurece de a poco y
+ *                         aparecen las estrellas, primero las más brillantes
+ *   noche cerrada (< −18°)
+ *  Todo se interpola (mezcla proporcional entre dos filas de la tabla), así
+ *  que no hay saltos: a −2,5° el color está entre el de −3° y el de 0°.
+ *
+ *  Términos:
+ *   - Luz directa: la del disco del sol; hace las sombras y el lado iluminado.
+ *   - Luz del cielo: la que llega rebotada desde toda la bóveda; es la que pinta
+ *     las zonas en sombra (por eso de día son azuladas).
+ *   - Halo: el resplandor alrededor del sol, más grande cuando está bajo.
+ *   - Oscuridad: 0 = cielo claro, 1 = noche cerrada (decide cuántas estrellas se ven).
+ * ========================================================= */
+(function (raiz) {
+  var M = raiz.Mundo = raiz.Mundo || {};
+
+  // columnas: altura, cénit, horizonte (lado opuesto al sol), horizonte del lado del sol,
+  //           color de la luz directa, su intensidad, intensidad de la luz del cielo,
+  //           color y fuerza del halo del sol, tinte 2D (color por el que se multiplica la viñeta)
+  var TABLA = [
+    [-90, "#04050D", "#07081A", "#07081A", "#3A4A8A", 0,    0.70, "#000000", 0, "#5E68A6"],
+    [-18, "#05060F", "#0A0C1E", "#0C0E24", "#3A4A8A", 0,    0.70, "#000000", 0, "#5E68A6"],
+    [-12, "#0B1236", "#1C2050", "#2A2656", "#4A5090", 0,    0.76, "#3A2A5A", 0.05, "#6A70AC"],
+    [-6, "#1C265E", "#4A3E80", "#8A5A86", "#5A5AA0", 0,    0.86, "#A05A78", 0.20, "#8078B0"],
+    [-3, "#2A3676", "#A87AA8", "#E07A70", "#7A60A0", 0,    0.92, "#F08A6A", 0.35, "#A08AB6"],
+    [0, "#34458C", "#C894A8", "#FF8A50", "#FF7A3A", 0,    0.98, "#FF9A5A", 0.55, "#D4A0A8"],
+    [2, "#3E589E", "#D8A8A8", "#FFA060", "#FF8A44", 0.55, 1.00, "#FFB070", 0.55, "#EEB48E"],
+    [6, "#4A6EBA", "#DCC4B8", "#FFC080", "#FFA858", 1.20, 1.00, "#FFC890", 0.45, "#FFD2AA"],
+    [10, "#4A7FC8", "#D4D8DC", "#F8D8A8", "#FFCA86", 1.70, 1.02, "#FFE0B0", 0.35, "#FFE6C8"],
+    [25, "#3E86D6", "#C4E0F2", "#E4EEF2", "#FFF2DC", 2.30, 1.15, "#FFF4E0", 0.22, "#FFF6EC"],
+    [60, "#2F7BD0", "#BCDDF4", "#DDEBF6", "#FFFFFF", 2.60, 1.20, "#FFFFFF", 0.15, "#FFFFFF"],
+    [90, "#2C76CC", "#BAD9F2", "#D8E8F6", "#FFFFFF", 2.60, 1.20, "#FFFFFF", 0.15, "#FFFFFF"]
+  ];
+  var CAMPOS = ["cenit", "horizonte", "horizonteSol", "luz", "intensidad", "intensidadCielo", "halo", "haloFuerza", "tinte2D"];
+
+  function hexARgb(h) { var n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  function rgbAHex(c) { return "#" + c.map(function (v) { v = Math.max(0, Math.min(255, Math.round(v))); return (v < 16 ? "0" : "") + v.toString(16); }).join("").toUpperCase(); }
+  function mezclar(a, b, f) { var x = hexARgb(a), y = hexARgb(b); return rgbAHex([x[0] + (y[0] - x[0]) * f, x[1] + (y[1] - x[1]) * f, x[2] + (y[2] - x[2]) * f]); }
+
+  function tramo(alt) {
+    if (alt > 10) return "día";
+    if (alt > 0) return "sol bajo";
+    if (alt > -6) return "crepúsculo civil";
+    if (alt > -12) return "crepúsculo náutico";
+    if (alt > -18) return "crepúsculo astronómico";
+    return "noche";
+  }
+
+  /**
+   * posSol: { altura, azimut } de Mundo.Sol.posicion (grados)
+   * Devuelve colores en "#RRGGBB" y números (sin depender de three.js).
+   */
+  function calcular(posSol) {
+    var alt = Math.max(-90, Math.min(90, posSol.altura)), i = 1;
+    while (i < TABLA.length - 1 && alt > TABLA[i][0]) i++;
+    var a = TABLA[i - 1], b = TABLA[i], f = (alt - a[0]) / (b[0] - a[0]), r = { altura: alt, azimut: posSol.azimut, tramo: tramo(alt) };
+    CAMPOS.forEach(function (k, j) { var u = a[j + 1], v = b[j + 1]; r[k] = typeof u === "number" ? u + (v - u) * f : mezclar(u, v, f); });
+    // oscuridad del cielo: 0 hasta −6°, 1 desde −18° (curva suave en el medio)
+    var o = Math.max(0, Math.min(1, (-6 - alt) / 12)); r.oscuridad = o * o * (3 - 2 * o);
+    // de noche se ve poco: cuánto "apaga" la escena (0 = nada, ~0,6 = noche cerrada)
+    r.noche = Math.max(0, Math.min(1, (2 - alt) / 14)) * 0.62;
+    // el disco del sol: se ve mientras su borde no se esconda; más rojo y grande cerca del horizonte
+    r.discoVisible = alt > -0.8;
+    r.discoColor = mezclar(r.luz, "#FFFFFF", Math.min(0.85, Math.max(0.15, alt / 30)));
+    r.discoTam = 1 + 0.35 * Math.max(0, 1 - Math.abs(alt) / 8);
+    return r;
+  }
+
+  // Cuánto se ve una estrella de brillo b (0 = apenas, 1 = de las más brillantes): aparecen primero las brillantes
+  function visibilidadEstrella(oscuridad, b) { return Math.max(0, Math.min(1, (oscuridad - (1 - b) * 0.85) / 0.15)); }
+
+  M.Iluminacion = { calcular: calcular, visibilidadEstrella: visibilidadEstrella, mezclar: mezclar, TABLA: TABLA };
+})(typeof window !== "undefined" ? window : globalThis);
+
 /* ── mundo/kit3d.js ── */
 /* =========================================================
  *  Salida · Mundo — Kit3D: lo que comparten todas las escenas 3D
@@ -5461,15 +5550,7 @@ void main() {
 (function (raiz) {
   var M = raiz.Mundo = raiz.Mundo || {};
 
-  // Colores del cielo y de la luz según la altura del sol (interpolación continua, sin saltos)
-  var CIELO = [ // [altura del sol, cénit, horizonte]
-    [-18, "#05060F", "#0A0C1E"], [-12, "#0B1030", "#1E1838"], [-6, "#1E2456", "#5A3A70"], [0, "#3A3F86", "#E07A6A"],
-    [6, "#4F74C2", "#F4B27A"], [15, "#4A8FD8", "#CFE3F2"], [35, "#3E86D6", "#BFE0F5"]
-  ];
-  var LUZ = [ // [altura, color de la luz directa, intensidad directa, intensidad del cielo]
-    [-18, "#3A4A8A", 0, 0.75], [-6, "#5A5AA0", 0, 0.9], [0, "#FF7A3A", 0, 1.0], [4, "#FF9A50", 0.9, 1.0],
-    [10, "#FFC680", 1.7, 1.0], [25, "#FFF0D8", 2.3, 1.15], [60, "#FFFFFF", 2.6, 1.2]
-  ];
+  // Los colores del cielo y de la luz salen de Mundo.Iluminacion (luz.js), según la altura del sol.
 
   // Colores de las figuras especiales (el resto sale del "look" de cada persona)
   var TONOS_FANTASMA = {
@@ -5484,15 +5565,6 @@ void main() {
   function crear(THREE, paleta, op) {
     op = op || {};
     var col = new THREE.Color();
-    function lerpTabla(tabla, alt, i) {
-      if (alt <= tabla[0][0]) return tabla[0][i];
-      for (var k = 1; k < tabla.length; k++) if (alt <= tabla[k][0]) {
-        var a = tabla[k - 1], b = tabla[k], f = (alt - a[0]) / (b[0] - a[0]);
-        if (typeof a[i] === "number") return a[i] + (b[i] - a[i]) * f;
-        return new THREE.Color(a[i]).lerp(new THREE.Color(b[i]), f);
-      }
-      return tabla[tabla.length - 1][i];
-    }
     function colorDe(x) { return x instanceof THREE.Color ? x : new THREE.Color(x); }
 
     // Rampa de 3 tonos: sombra, base, luz
@@ -5567,11 +5639,26 @@ void main() {
     }
 
     // ── Cielo: cúpula con degradado (cénit → horizonte) que acompaña a la cámara ──
+    //  El horizonte no es de un solo color: del lado del sol es más cálido (horizonteSol) y del lado
+    //  opuesto más frío o, en el crepúsculo, rosado. Alrededor del sol hay un halo (resplandor).
     var matCielo = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { cenit: { value: new THREE.Color("#4A8FD8") }, horizonte: { value: new THREE.Color("#CFE3F2") } },
+      uniforms: { cenit: { value: new THREE.Color("#4A8FD8") }, horizonte: { value: new THREE.Color("#CFE3F2") }, horizonteSol: { value: new THREE.Color("#E4EEF2") },
+        halo: { value: new THREE.Color("#FFFFFF") }, haloFuerza: { value: 0.2 }, dirSol: { value: new THREE.Vector3(0, 1, 0) } },
       vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-      fragmentShader: "uniform vec3 cenit; uniform vec3 horizonte; varying vec3 vP; void main(){ float h = clamp(vP.y, -0.2, 1.0); float k = pow(max(h,0.0), 0.55); gl_FragColor = vec4(mix(horizonte, cenit, k), 1.0); }"
+      fragmentShader: [
+        "uniform vec3 cenit; uniform vec3 horizonte; uniform vec3 horizonteSol; uniform vec3 halo; uniform float haloFuerza; uniform vec3 dirSol; varying vec3 vP;",
+        "void main(){",
+        "  vec3 d = normalize(vP); float h = clamp(d.y, -0.2, 1.0);",
+        "  float lado = dot(normalize(d.xz + vec2(1e-5)), normalize(dirSol.xz + vec2(1e-5))) * 0.5 + 0.5;",   // 1 = mirando hacia el sol
+        "  vec3 hor = mix(horizonte, horizonteSol, pow(lado, 2.2));",
+        "  vec3 c = mix(hor, cenit, pow(max(h, 0.0), 0.55));",
+        "  float cs = max(dot(d, normalize(dirSol)), 0.0);",
+        "  c += halo * haloFuerza * (pow(cs, 6.0) * 0.55 + pow(cs, 70.0) * 0.9);",
+        "  if (d.y < 0.0) c = mix(c, hor * 0.6, clamp(-d.y * 4.0, 0.0, 1.0));",
+        "  gl_FragColor = vec4(c, 1.0);",
+        "  #include <colorspace_fragment>",
+        "}"].join("\n")
     });
     var cupula = new THREE.Mesh(new THREE.SphereGeometry(3000, 24, 12), matCielo); cupula.renderOrder = -1; cupula.frustumCulled = false; escena.add(cupula);
     var discoSol = (function () {
@@ -5591,8 +5678,8 @@ void main() {
     var sc = sol.shadow.camera; sc.left = -170; sc.right = 170; sc.top = 170; sc.bottom = -170; sc.near = 10; sc.far = 1400;
     escena.add(sol, sol.target);
     var haciaSol = new THREE.Vector3(0, 1, 0), nocheK = 0;
-    var cieloReal = { cenit: new THREE.Color("#4A8FD8"), horizonte: new THREE.Color("#CFE3F2") };
-    var tmpA = new THREE.Color(), tmpB = new THREE.Color();
+    var cieloReal = { cenit: new THREE.Color("#4A8FD8"), horizonte: new THREE.Color("#CFE3F2"), horizonteSol: new THREE.Color("#E4EEF2") };
+    var tmpA = new THREE.Color(), tmpB = new THREE.Color(), tmpC = new THREE.Color(), adelante = new THREE.Vector3(), luzActual = null, azulNoche = new THREE.Color("#4A5A9A");
 
     // ── Figuras (personas): piernas y brazos que se mueven, contorno por casco invertido ──
     var matFig = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: rampa });
@@ -5692,16 +5779,19 @@ void main() {
       cieloPropio: null,      // función (cam) → { cenit, horizonte } para las etapas de fantasía
       // Luz y cielo desde la posición del sol (se llama solo cuando el reloj avanzó lo suficiente)
       ponerLuz: function (posSol, foto) {
-        var alt = posSol.altura;
-        cieloReal.cenit.copy(colorDe(lerpTabla(CIELO, alt, 1))); cieloReal.horizonte.copy(colorDe(lerpTabla(CIELO, alt, 2)));
-        matCielo.uniforms.cenit.value.copy(cieloReal.cenit); matCielo.uniforms.horizonte.value.copy(cieloReal.horizonte);
-        escena.fog.color.copy(cieloReal.horizonte);
-        sol.color.copy(colorDe(lerpTabla(LUZ, alt, 1))); sol.intensity = lerpTabla(LUZ, alt, 2);
-        cielo.color.copy(cieloReal.cenit).lerp(cieloReal.horizonte, 0.35); cielo.groundColor.set(paleta.suelo || "#6A5E52").multiplyScalar(0.8); cielo.intensity = lerpTabla(LUZ, alt, 3);
-        haciaSol.set(posSol.hacia.este, posSol.hacia.arriba, posSol.hacia.sur).normalize();
+        var I = luzActual = M.Iluminacion.calcular(posSol), alt = posSol.altura;
+        cieloReal.cenit.set(I.cenit); cieloReal.horizonte.set(I.horizonte); cieloReal.horizonteSol.set(I.horizonteSol);
+        var u = matCielo.uniforms;
+        u.cenit.value.copy(cieloReal.cenit); u.horizonte.value.copy(cieloReal.horizonte); u.horizonteSol.value.copy(cieloReal.horizonteSol);
+        u.halo.value.set(I.halo); u.haloFuerza.value = I.haloFuerza;
+        sol.color.set(I.luz); sol.intensity = I.intensidad;                                     // luz directa: hace el lado iluminado y las sombras
+        cielo.color.copy(cieloReal.cenit).lerp(cieloReal.horizonte, 0.35);                      // luz del cielo: pinta las zonas en sombra
+        cielo.color.lerp(azulNoche, 0.55 * I.oscuridad + (I.intensidad > 0 ? 0 : 0.15));         // de noche el ojo se adapta: queda un azul tenue, no negro
+        cielo.groundColor.set(paleta.suelo || "#6A5E52").multiplyScalar(0.8); cielo.intensity = I.intensidadCielo;
+        haciaSol.set(posSol.hacia.este, posSol.hacia.arriba, posSol.hacia.sur).normalize(); u.dirSol.value.copy(haciaSol);
         nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
         mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
-        discoSol.visible = alt > -3; discoSol.material.color.copy(sol.color).lerp(new THREE.Color("#FFFFFF"), 0.4);
+        discoSol.visible = I.discoVisible; discoSol.material.color.set(I.discoColor); discoSol.scale.setScalar(420 * I.discoTam);
         K.alLuz.forEach(function (f) { f(posSol, foto, nocheK); });
       },
       // Actores visibles en ESTE entorno (el juego ya filtró quién puede verse)
@@ -5729,12 +5819,18 @@ void main() {
         camara.updateMatrixWorld();
         cupula.position.copy(camara.position);
         discoSol.position.copy(camara.position).addScaledVector(haciaSol, 2400);
+        // hacia dónde mira la cámara respecto del sol: la niebla toma el color del horizonte de ESE lado
+        adelante.set(cam.mira[0] - cam.pos[0], 0, cam.mira[2] - cam.pos[2]);
+        var hs = Math.hypot(haciaSol.x, haciaSol.z), la = adelante.length(), lado = 0.5;      // 1 = mirando al sol, 0 = de espaldas
+        if (la > 1e-6 && hs > 1e-6) lado = ((adelante.x * haciaSol.x + adelante.z * haciaSol.z) / (la * hs)) * 0.5 + 0.5;
         if (K.cieloPropio) {   // cielo de fantasía: su color, aclarado u oscurecido por la hora
           var cp = K.cieloPropio(cam), luz = 0.42 + 0.58 * (1 - nocheK);
           tmpA.copy(colorDe(cp.cenit)).multiplyScalar(luz).lerp(cieloReal.cenit, 0.18);
           tmpB.copy(colorDe(cp.horizonte)).multiplyScalar(luz).lerp(cieloReal.horizonte, 0.18);
-          matCielo.uniforms.cenit.value.copy(tmpA); matCielo.uniforms.horizonte.value.copy(tmpB); escena.fog.color.copy(tmpB);
-        }
+          tmpC.copy(colorDe(cp.horizonte)).multiplyScalar(luz).lerp(cieloReal.horizonteSol, 0.3);
+          matCielo.uniforms.cenit.value.copy(tmpA); matCielo.uniforms.horizonte.value.copy(tmpB); matCielo.uniforms.horizonteSol.value.copy(tmpC);
+          escena.fog.color.copy(tmpB).lerp(tmpC, Math.pow(lado, 2.2));
+        } else escena.fog.color.copy(cieloReal.horizonte).lerp(cieloReal.horizonteSol, Math.pow(lado, 2.2));
         // la sombra sigue a lo que se mira: cubre ~340 unidades alrededor
         var fx = cam.mira[0], fz = cam.mira[2];
         sol.target.position.set(fx, 0, fz); sol.position.set(fx + haciaSol.x * 700, haciaSol.y * 700, fz + haciaSol.z * 700);
@@ -5756,12 +5852,13 @@ void main() {
         return { x: (vec.x + 1) / 2, y: (1 - vec.y) / 2 };
       },
       noche: function () { return nocheK; },
+      luz: function () { return luzActual; },
       sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
     };
     return K;
   }
 
-  M.Kit3D = { crear: crear, CIELO: CIELO, LUZ: LUZ };
+  M.Kit3D = { crear: crear };
 })(typeof window !== "undefined" ? window : globalThis);
 
 /* ── mundo/escena3d.js ── */
@@ -6274,7 +6371,8 @@ void main() {
   function solTxt(f, cfg) {
     var p = M.Sol.posicion(f, cfg.latitud, cfg.diasPorAnio), dirs = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
     var dd = M.Sol.duracionDelDia(f.diaDelAnio, cfg.latitud, cfg.diasPorAnio);
-    return "Sol: altura " + p.altura.toFixed(1) + "° · hacia el " + dirs[Math.round(p.azimut / 45) % 8] + " (" + p.azimut.toFixed(0) + "°) · día de " + Math.floor(dd) + " h " + Math.round((dd % 1) * 60) + " min\n";
+    return "Sol: altura " + p.altura.toFixed(1) + "° · hacia el " + dirs[Math.round(p.azimut / 45) % 8] + " (" + p.azimut.toFixed(0) + "°) · día de " + Math.floor(dd) + " h " + Math.round((dd % 1) * 60) + " min\n" +
+      (M.Iluminacion ? "Luz: " + M.Iluminacion.calcular(p).tramo + "\n" : "");
   }
   class PanelPrueba {
     /**
@@ -7203,7 +7301,36 @@ void main() {
   }
   bindAngles("angP", "P"); bindAngles("angG", "G");
   var HOUSE_C = ["#2C3260", "#323862", "#2A3A5E", "#3A3158"], TYPE_C = { colegio: "#3D4B8C", hospital: "#4B6A88", comisaria: "#2E4A7A", oficina: "#3A3F70", comercio: "#5A4870", plaza: "#1F4A3E", callejon: "#2A1630" };
-  function nightK(t) { var h = t / 60; if (h < 18.5) return 0; return Math.min(0.6, (h - 18.5) / 2.5 * 0.6); }
+  // ── Luz del mundo para las vistas 2D (Mundo.Iluminacion, la misma del 3D) ──
+  //  Se recalcula solo cuando el reloj avanzó lo suficiente (CONFIG.recalcularCadaMinutos).
+  var LUZ2 = { t: -1e12, I: null, ps: null };
+  function luzMundo() {
+    if (!LUZ2.I || Math.abs(RELOJ.t - LUZ2.t) >= Mundo.CONFIG.recalcularCadaMinutos * 60) {
+      var f = RELOJ.foto(); LUZ2.t = RELOJ.t; LUZ2.ps = Mundo.Sol.posicion(f, Mundo.CONFIG.latitud, Mundo.CONFIG.diasPorAnio); LUZ2.I = Mundo.Iluminacion.calcular(LUZ2.ps);
+    }
+    return LUZ2.I;
+  }
+  // cuánto "de noche" está (0 de día … 0,62 en noche cerrada): faroles, ventanas encendidas
+  function nightK() { return luzMundo().noche; }
+  // Tiñe TODA la viñeta con el color de la luz (multiplicar: blanco no cambia nada, azul oscuro apaga).
+  // fuerza < 1 para vistas de juego (mapa) o mundos de fantasía que deben seguir legibles.
+  function tinteLuz(c, w, h, fuerza) {
+    var I = luzMundo(), col = fuerza == null || fuerza >= 1 ? I.tinte2D : Mundo.Iluminacion.mezclar("#FFFFFF", I.tinte2D, fuerza);
+    if (col === "#FFFFFF") return;
+    c.save(); c.globalCompositeOperation = "multiply"; c.fillStyle = col; c.fillRect(0, 0, w, h); c.restore();
+  }
+  // El sol en el cielo de una viñeta que mira hacia "mira" (grados: N 0, E 90, S 180, O 270).
+  // La viñeta abarca ~110° de ancho y ~45° de alto sobre el horizonte (y = hz).
+  function solEnCielo(c, w, hz, mira) {
+    var I = luzMundo(), ps = LUZ2.ps, rel = ((ps.azimut - mira) % 360 + 540) % 360 - 180;
+    if (Math.abs(rel) > 70) return;
+    var x = w / 2 + rel / 55 * (w / 2), y = hz - ps.altura / 45 * hz, r = Math.max(10, hz * 0.05) * I.discoTam;
+    if (I.haloFuerza > 0.01) { var hr = r * (4 + 6 * I.haloFuerza), g = c.createRadialGradient(x, y, r * 0.6, x, y, hr), hc = hexRgb(I.halo);
+      g.addColorStop(0, "rgba(" + hc + "," + Math.min(0.7, I.haloFuerza * 1.2) + ")"); g.addColorStop(1, "rgba(" + hc + ",0)"); c.fillStyle = g; c.fillRect(x - hr, y - hr, hr * 2, hr * 2); }
+    if (I.discoVisible) { c.fillStyle = I.discoColor; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }
+  }
+  function hexRgb(hx) { var n = parseInt(hx.slice(1), 16); return ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255); }
+  var MIRA_DIR = { N: 0, E: 90, S: 180, O: 270 };
   function drawCity(ctx, cam, w, h, z, isGuide) {
     ctx.fillStyle = isGuide ? "#161A36" : "#6A5E52"; ctx.fillRect(cam.x - w / z / 2, cam.y - h / z / 2, w / z, h / z);
     ctx.fillStyle = isGuide ? "#22274A" : "#A39580";
@@ -7427,15 +7554,19 @@ void main() {
     c.fillStyle = "#8A3B2A"; c.beginPath(); c.moveTo(x + 44 * s, y); c.lineTo(x + 56 * s, y - 10 * s); c.lineTo(x + 56 * s, y + 10 * s); c.closePath(); c.fill(); c.stroke();
   }
   function smoke(c, x, y, s, ph) { for (var i = 0; i < 4; i++) { var t = (((G.rt * 0.5 + ph + i * 0.25) % 1) + 1) % 1; c.fillStyle = "rgba(200,190,180," + (0.55 * (1 - t)) + ")"; c.beginPath(); c.arc(x + t * 18 * s, y - t * 60 * s, (5 + t * 12) * s, 0, 7); c.fill(); } }
-  function skyGrad(c, w, h2) {
-    var t = G.minute / 60, g = c.createLinearGradient(0, 0, 0, h2);
-    if (t < 17) { g.addColorStop(0, "#E8956A"); g.addColorStop(1, "#F6C9A0"); } else if (t < 19.5) { g.addColorStop(0, "#B8506A"); g.addColorStop(1, "#F2A06A"); } else { g.addColorStop(0, "#1E1838"); g.addColorStop(1, "#4A2E5A"); }
+  // Cielo con degradado: cénit arriba, horizonte abajo; el horizonte es más cálido si la viñeta mira hacia el sol.
+  function skyGrad(c, w, h2, mira) {
+    var I = luzMundo(), g = c.createLinearGradient(0, 0, 0, h2), X = Mundo.Iluminacion.mezclar;
+    if (mira == null) mira = 0;
+    var lado = Math.pow(Math.cos((LUZ2.ps.azimut - mira) * Math.PI / 180) * 0.5 + 0.5, 2.2), hor = X(I.horizonte, I.horizonteSol, lado);
+    g.addColorStop(0, I.cenit); g.addColorStop(0.55, X(I.cenit, hor, 0.55)); g.addColorStop(1, hor);
     c.fillStyle = g; c.fillRect(0, 0, w, h2);
+    solEnCielo(c, w, h2, mira);
   }
 
   // horizonte de la ciudad en dos capas con bruma (torres de reloj, cúpulas, agujas y chimeneas)
   function skyline(c, w, gt, par, seed) {
-    var night = G.minute / 60 >= 19.5;
+    var night = nightK() > 0.3;
     [{ k: 0.5, col: night ? "rgba(36,28,60,.85)" : "#D8A48C", base: 120, sc: 0.75 }, { k: 1, col: night ? "rgba(22,16,38,.9)" : "#B98070", base: 70, sc: 1 }].forEach(function (L, li) {
       var p = par * L.k, step = 74 * L.sc, q0 = Math.floor(p / step), off = ((p % step) + step) % step;
       c.fillStyle = L.col;
@@ -7553,7 +7684,7 @@ void main() {
     function along(o) { return horiz ? o.x : o.y; }
     function depthOf(o) { return dir === "N" ? o.y - line : dir === "S" ? line - o.y : dir === "E" ? line - o.x : o.x - line; }
     var nk = nightK(G.minute);
-    skyGrad(c, w, gt);
+    skyGrad(c, w, gt, MIRA_DIR[dir]);
     var par = camA * 0.3 * sgn;
     skyline(c, w, gt - 20, par, horiz ? 0 : 500);
     for (var as = 0; as < 2; as++) { var ax = ((G.rt * 12 + as * 420 - par * 0.5) % (w + 300)) - 150; airship(c, ax, 50 + as * 40, 0.7 - as * 0.2); }
@@ -7614,7 +7745,7 @@ void main() {
     if (tg) { var d0 = tg.b.door, onLine = horiz && Math.abs(d0.y - line) < 1 && Math.abs(d0.x - camA) < vw;
       if (onLine) { c.fillStyle = "#FFB547"; c.strokeStyle = OUTL; c.lineWidth = 2; star(c, scr(d0.x), gt - 150 + Math.sin(G.rt * 4) * 5, 16); c.stroke(); }
       else edgeArrow(c, w, h, d0, focus, dir, G.rt < G.pl.markUntil); }
-    if (nk > 0) { c.fillStyle = "rgba(14,10,40," + nk * 0.75 + ")"; c.fillRect(0, 0, w, h); }
+    tinteLuz(c, w, h);
     if (G.rt < G.pl.fogUntil && !self) { var gf = c.createRadialGradient(w / 2, h * 0.7, 40, w / 2, h * 0.7, 220); gf.addColorStop(0, "rgba(60,10,25,0)"); gf.addColorStop(1, "rgba(60,10,25,.95)"); c.fillStyle = gf; c.fillRect(0, 0, w, h); }
     // brújula: hacia dónde mira esta vista
     var names = { N: "NORTE", S: "SUR", E: "ESTE", O: "OESTE" };
@@ -7638,7 +7769,7 @@ void main() {
     function dep(x, y) { var a = R(x, y); return a[0] + a[1]; }
     function poly(pts, fill, stroke) { c.beginPath(); pts.forEach(function (p, i) { if (i) c.lineTo(p[0], p[1]); else c.moveTo(p[0], p[1]); }); c.closePath(); if (fill) { c.fillStyle = fill; c.fill(); } if (stroke !== false) { c.strokeStyle = OUTL; c.lineWidth = Math.max(0.8, 1.6 * Math.min(1, k * 3)); c.stroke(); } }
     var nk = nightK(G.minute);
-    skyGrad(c, w, h); skyline(c, w, h * 0.42, rot * 300, 77);
+    skyGrad(c, w, h, [0, 90, 180, 270][(4 - rot) % 4]); skyline(c, w, h * 0.42, rot * 300, 77);
     for (var as = 0; as < 3; as++) { var ax = ((G.rt * 10 + as * 380) % (w + 300)) - 150; airship(c, ax, 40 + as * 34, 0.55); }
     poly([P(0, 0), P(W, 0), P(W, H), P(0, H)], "#6A5E52");
     VX.forEach(function (x) { poly([P(x - T / 2, 0), P(x + T / 2, 0), P(x + T / 2, H), P(x - T / 2, H)], "#A39580", false); });
@@ -7684,7 +7815,7 @@ void main() {
       if (!it.clock && b.type !== "casa" && k > 0.18) { var lp = P(b.x + b.w / 2, b.y + b.h / 2, z1 + 30); c.font = "800 " + Math.round(Math.max(9, Math.min(13, 34 * k))) + "px Unbounded, sans-serif"; c.textAlign = "center"; c.fillStyle = "#FAF0D7"; c.strokeStyle = OUTL; c.lineWidth = 3; var lb = (b.name || LABEL[b.type]).toUpperCase(); c.strokeText(lb, lp[0], lp[1]); c.fillText(lb, lp[0], lp[1]); c.textAlign = "left"; }
     });
     var tg = currentTarget(); if (tg) { var tp = P(tg.b.door.x, tg.b.door.y, 30); c.fillStyle = "#FFB547"; c.strokeStyle = OUTL; c.lineWidth = 2; star(c, tp[0], tp[1] + Math.sin(G.rt * 4) * 3, 12); c.stroke(); }
-    if (nk > 0) { c.fillStyle = "rgba(14,10,40," + nk * 0.6 + ")"; c.fillRect(0, 0, w, h); }
+    tinteLuz(c, w, h);
     var sides = ["NORTE", "ESTE", "SUR", "OESTE"];
     tagLabel(c, 16, h - 14, "Panorámica · al fondo: " + sides[(4 - rot) % 4].toLowerCase() + " · zoom x" + zoom.toFixed(1), "#E9DCC0");
   }
@@ -8421,6 +8552,10 @@ void main() {
     for (var ri = r0; ri <= r1; ri++) {
       var R = REG[ri], a = Math.max(0, sx(ri * RW)), b = Math.min(w, sx((ri + 1) * RW));
       var g = c.createLinearGradient(0, 0, 0, gt); g.addColorStop(0, R.sky[0]); g.addColorStop(1, R.sky[1]); c.fillStyle = g; c.fillRect(a, 0, b - a, gt);
+    }
+    solEnCielo(c, w, gt, 0);   // la tira se mira desde el sur, hacia el norte
+    for (ri = r0; ri <= r1; ri++) {
+      R = REG[ri]; a = Math.max(0, sx(ri * RW)); b = Math.min(w, sx((ri + 1) * RW));
       c.fillStyle = R.ground; c.fillRect(a, gt, b - a, h - gt);
       scenery(c, R.kind, ri * RW, camX, vw, sx, gt, h, k);
     }
@@ -8465,7 +8600,7 @@ void main() {
       var bub = e.who === "p" ? L21.bubP : e.who === "g" ? L21.bubG : null;
       if (bub && G.rt < bub.until) speechBubble(c, x, yf - 165 * sc, bub.text);
     });
-    if (nk > 0) { c.fillStyle = "rgba(14,10,40," + nk * 0.7 + ")"; c.fillRect(0, 0, w, h); }
+    tinteLuz(c, w, h);
     c.restore();
   }
   function speechBubble(c, x, y, t) {
@@ -8744,6 +8879,7 @@ void main() {
       } else { c.save(); if (!gm) c.globalAlpha = 0.7; drawPerson(c, ex, yf, sc, PLAYER_L, G.rt * 4, E3.gLeft, true); c.restore(); }
     });
     if (gm) { c.strokeStyle = "rgba(255,181,71,.7)"; c.setLineDash([4, 8]); c.lineWidth = 2; c.beginPath(); c.moveTo(sx(E3.px - 320), gt + 4); c.lineTo(sx(E3.px + 320), gt + 4); c.stroke(); c.setLineDash([]); }
+    tinteLuz(c, w, h, 0.5);   // mundo de fantasía: conserva su color, la hora lo aclara u oscurece
   }
   function drawBalance(c, w, h) {
     c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = "#FAF0D7"; c.fillRect(0, 0, w, h); c.strokeStyle = OUTL; c.lineWidth = 3; c.strokeRect(8, 8, w - 16, h - 16);
@@ -8903,6 +9039,7 @@ void main() {
       au.addColorStop(0, "rgba(255,230,150,.55)"); au.addColorStop(1, "rgba(255,230,150,0)"); c.fillStyle = au; c.fillRect(x - 110 * k, y - 170 * k, 220 * k, 220 * k);
       drawPerson(c, x, y, k * 0.9, p[2], Math.sin(G.rt * 1.5) * 0.4, p[3], false);
     });
+    tinteLuz(c, w, h, 0.5);
   }
   function diosOjo(c, w, h, titulo) {
       c.fillStyle = "#1E1838"; c.fillRect(0, 0, w, h);
@@ -9367,6 +9504,7 @@ void main() {
     GOB.drones.forEach(function (d) { c.strokeStyle = "rgba(122,75,160,.6)"; c.lineWidth = 2; c.setLineDash([5, 6]); c.beginPath(); c.arc(d.x, d.y, 120, 0, 7); c.stroke(); c.setLineDash([]); c.strokeStyle = OUTL; c.lineWidth = 3; c.beginPath(); c.moveTo(d.x - 14, d.y - 14); c.lineTo(d.x + 14, d.y + 14); c.moveTo(d.x + 14, d.y - 14); c.lineTo(d.x - 14, d.y + 14); c.stroke(); [[-14, -14], [14, -14], [-14, 14], [14, 14]].forEach(function (o) { c.fillStyle = "#B9B6B0"; c.beginPath(); c.arc(d.x + o[0], d.y + o[1], 6, 0, 7); c.fill(); c.lineWidth = 1.5; c.stroke(); }); });
     [GOB.p, GOB.coop ? GOB.q : null].forEach(function (o) { if (!o || o.meter < 0.05) return; c.strokeStyle = "#C8302C"; c.lineWidth = 5; c.beginPath(); c.arc(o.x, o.y - 30, 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * o.meter); c.stroke(); c.fillStyle = "#C8302C"; c.font = "800 16px Unbounded, sans-serif"; c.fillText(o.meter > 0.6 ? "!" : "?", o.x - 4, o.y - 24); });
     c.setTransform(DPR, 0, 0, DPR, 0, 0);
+    tinteLuz(c, w, h, 0.6);   // plano de juego: la hora se nota, pero sigue legible
   }
   function gobPrimer(c, w, h) {
     {
