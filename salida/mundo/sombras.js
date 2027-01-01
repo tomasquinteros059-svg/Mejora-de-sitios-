@@ -41,7 +41,7 @@
       opacidad = 0.32 * op.luna.fraccion * suave(0, 10, op.luna.altura) * suave(-6, -12, posSol.altura);
       difusa = 0.8;
     }
-    opacidad *= 1 - 0.75 * nub; difusa = Math.max(difusa, nub);
+    opacidad *= 1 - 0.88 * nub; difusa = Math.max(difusa, nub);
     var az = astro.azimut * Math.PI / 180, elevMin = Math.atan(1 / largoMax) * 180 / Math.PI;
     var elev = Math.max(astro.altura, elevMin);
     return {

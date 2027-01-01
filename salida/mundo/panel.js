@@ -36,6 +36,11 @@
     var c = Math.cos(l.anguloLuz), lado = c < -0.35 ? "izquierda" : c > 0.35 ? "derecha" : Math.sin(l.anguloLuz) > 0 ? "arriba" : "abajo";
     return "      altura " + l.altura.toFixed(1) + "° · hacia el " + dirs[Math.round(l.azimut / 45) % 8] + " · iluminada por la " + lado + (l.altura < 0 ? " (bajo el horizonte)" : "") + "\n";
   }
+  function climaTxt(f, cfg) {
+    var c = M.Clima.calcular(f, cfg), e = c.estacion, p = e.pesos, pc = function (x) { return Math.round(x * 100) + "%"; };
+    return "Estación: " + e.nombre + " (verano " + pc(p.verano) + " · otoño " + pc(p.otono) + " · invierno " + pc(p.invierno) + " · primavera " + pc(p.primavera) + ")\n" +
+      "Clima: nubes " + pc(c.nubosidad) + " · lluvia " + pc(c.lluvia) + " · neblina " + pc(c.niebla) + "\n";
+  }
   class PanelPrueba {
     /**
      * reloj: el RelojMundo del juego.
@@ -79,7 +84,7 @@
         '<label for="mpFase">Fase lunar (salta al próximo día con esa fase, misma hora)</label><select id="mpFase">' + fases + "</select>" +
         '<label>Velocidad del tiempo</label><div class="fila" id="mpVel">' +
           '<button type="button" data-v="0">Pausa</button><button type="button" data-v="1">x1</button><button type="button" data-v="60">x60</button><button type="button" data-v="1000">x1000</button></div>' +
-        '<label>Clima</label><div class="fila"><button type="button" id="mpLluvia"></button><span style="opacity:.75">(se verá desde la fase 5)</span></div>');
+        '<label>Clima</label><div class="fila"><button type="button" id="mpLluvia"></button><span style="opacity:.75">(automático → lluvia → seco)</span></div>');
       document.body.appendChild(c);
       var $ = function (id) { return c.querySelector("#" + id); };
       $("mpX").addEventListener("click", function () { self.cerrar(); });
@@ -87,7 +92,11 @@
       $("mpDia").addEventListener("input", function () { R.irADiaDelAnio(+this.value); self._leer(true); });
       $("mpFase").addEventListener("change", function () { R.irAEdadLunar(+this.value * cfg.mesLunarDias / 8); self._leer(true); });
       $("mpVel").addEventListener("click", function (e) { var b = e.target.closest("button[data-v]"); if (!b) return; self.velocidad = +b.getAttribute("data-v"); self._leer(true); });
-      $("mpLluvia").addEventListener("click", function () { M.prueba.lluviaForzada = !M.prueba.lluviaForzada; self._leer(true); });
+      $("mpLluvia").addEventListener("click", function () {
+        var C = M.Clima; if (!C) return;
+        C.forzar = C.forzar == null ? "lluvia" : C.forzar === "lluvia" ? "seco" : null; C.cambio = (C.cambio || 0) + 1;   // cambio: que la luz se recalcule ya
+        M.prueba.lluviaForzada = C.forzar === "lluvia"; self._leer(true);
+      });
       // que arrastrar un deslizador no mueva al personaje
       c.addEventListener("keydown", function (e) { e.stopPropagation(); });
     }
@@ -108,6 +117,7 @@
         (M.Luna ? lunaTxt(f, this.reloj.cfg) : "") +
         (M.Sol ? solTxt(f, this.reloj.cfg) : "") +
         "Estrellas: giro " + f.anguloSideral.toFixed(1) + "°\n" +
+        (M.Clima ? climaTxt(f, this.reloj.cfg) : "") +
         "t = " + Math.round(f.t).toLocaleString("es") + " s de juego";
       var h = $("mpHora"), d = $("mpDia");
       if (todo || document.activeElement !== h) h.value = Math.floor(f.minutoDelDia);
@@ -115,7 +125,8 @@
       $("mpHoraV").textContent = horaTxt(f.minutoDelDia); $("mpDiaV").textContent = f.diaDelAnio + " (" + f.diaDelMes + " de " + f.nombreMes + ")";
       if (document.activeElement !== $("mpFase")) $("mpFase").value = String(Math.floor(f.edadLuna / this.reloj.cfg.mesLunarDias * 8 + 0.5) % 8);
       Array.prototype.forEach.call($("mpVel").children, function (b) { b.setAttribute("aria-pressed", String(+b.getAttribute("data-v") === this.velocidad)); }, this);
-      $("mpLluvia").textContent = "Lluvia: " + (M.prueba.lluviaForzada ? "sí" : "no"); $("mpLluvia").setAttribute("aria-pressed", String(M.prueba.lluviaForzada));
+      var fz = M.Clima ? M.Clima.forzar : null;
+      $("mpLluvia").textContent = "Clima: " + (fz === "lluvia" ? "lluvia forzada" : fz === "seco" ? "seco forzado" : "automático"); $("mpLluvia").setAttribute("aria-pressed", String(fz != null));
     }
   }
   M.PanelPrueba = PanelPrueba;

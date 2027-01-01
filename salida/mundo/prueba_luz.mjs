@@ -46,5 +46,11 @@ ok(luzA(13).intensidad > luzA(19.5).intensidad && luzA(23).tramo === "noche", "1
 function luzDia(N, h) { const r = new RelojMundo(CONFIG); r.irADiaDelAnio(N); r.fijarMinutoDelDia(h * 60); return Iluminacion.calcular(Sol.posicion(r.foto(), CONFIG.latitud, CONFIG.diasPorAnio)); }
 ok(luzDia(172, 18.5).intensidad === 0 && luzDia(355, 18.5).intensidad > 1, "18:30: de noche en invierno, con sol en verano");
 
+// cielo cubierto y estaciones
+const cub = Iluminacion.calcular({ altura: 50, azimut: 0 }, null, { nubosidad: 1 }), [cr, cg, cb] = rgb(cub.cenit);
+ok(cub.intensidad < L(50).intensidad * 0.35 && !cub.discoVisible && Math.abs(cb - cr) < 45, "cubierto: cielo gris, poca luz directa y sin disco de sol");
+const inv = Iluminacion.calcular({ altura: 30, azimut: 0 }, null, { frio: 1 }), [ri, , bi] = rgb(inv.luz);
+ok(bi >= ri, "invierno: luz más fría (" + inv.luz + ")");
+ok(Iluminacion.calcular({ altura: 60, azimut: 0 }, null, { dureza: 1 }).intensidad > L(60).intensidad, "verano: luz más dura");
 console.log(fallas ? fallas + " de " + n + " pruebas fallaron" : "Luz y cielo: " + n + " pruebas OK");
 process.exit(fallas ? 1 : 0);

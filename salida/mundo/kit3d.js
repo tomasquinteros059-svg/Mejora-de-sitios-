@@ -192,6 +192,90 @@
       return p;
     })();
 
+    // ── Lluvia (clima.js): 1400 gotas-raya en una caja que acompaña a la cámara.
+    //    Cada gota cae sola en el shader (no se mueve nada en JS); cuántas se ven depende de la intensidad.
+    var lluvia3D = (function () {
+      // cada gota es un punto (Points); el shader lo estira en una raya fina inclinada por el viento
+      var N = 1800, base = new Float32Array(N * 3), idx = new Float32Array(N), r = 1234567;
+      function rnd() { r = (r * 16807) % 2147483647; return r / 2147483647; }
+      for (var i = 0; i < N; i++) { base[i * 3] = rnd() * 160; base[i * 3 + 1] = rnd() * 90; base[i * 3 + 2] = rnd() * 160; idx[i] = rnd(); }
+      var g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(base, 3)); g.setAttribute("aIdx", new THREE.BufferAttribute(idx, 1));
+      var m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, fog: false,
+        uniforms: { uT: { value: 0 }, uLluvia: { value: 0 }, uViento: { value: 0.3 }, uCam: { value: new THREE.Vector3() }, uColor: { value: new THREE.Color("#C8D4E6") }, uEsc: { value: 900 } },
+        vertexShader: [
+          "attribute float aIdx; uniform float uT; uniform float uLluvia; uniform vec3 uCam; uniform float uEsc; varying float vA;",
+          "void main(){",
+          "  float v = 55.0 + 20.0 * aIdx;",
+          "  vec3 p = vec3(uCam.x + mod(position.x - uCam.x, 160.0) - 80.0, uCam.y - 30.0 + mod(position.y - uT * v, 90.0), uCam.z + mod(position.z - uCam.z, 160.0) - 80.0);",
+          "  vec4 mv = viewMatrix * vec4(p, 1.0);",
+          "  vA = step(aIdx, uLluvia) * 0.6 * smoothstep(2.0, 8.0, -mv.z);",                 // muy cerca de la cámara no (taparía todo)
+          "  gl_PointSize = clamp(uEsc / -mv.z, 2.0, 48.0);",
+          "  gl_Position = projectionMatrix * mv;",
+          "}"].join("\n"),
+        fragmentShader: [
+          "uniform vec3 uColor; uniform float uViento; varying float vA;",
+          "void main(){ if (vA < 0.01) discard;",
+          "  vec2 q = gl_PointCoord - 0.5; float x = q.x + q.y * uViento * 0.5;",            // raya inclinada
+          "  float a = vA * (1.0 - smoothstep(0.02, 0.07, abs(x))) * (1.0 - smoothstep(0.35, 0.5, abs(q.y)));",
+          "  if (a < 0.01) discard; gl_FragColor = vec4(uColor, a);",
+          "#include <colorspace_fragment>",
+          "}"].join("\n")
+      });
+      var l = new THREE.Points(g, m); l.frustumCulled = false; l.visible = false; l.renderOrder = 5; escena.add(l); return l;
+    })();
+
+    // ── Copas de árbol según la estación (estaciones.js): verde nuevo, verde intenso, dorado, ramas peladas;
+    //    flores en primavera y hojas que caen en otoño. Una sola malla repetida (InstancedMesh) por tipo de pieza.
+    var copasLista = [], matCopa = new THREE.MeshToonMaterial({ color: "#FFFFFF", gradientMap: rampa });
+    function crearCopas(lista, op2) {
+      op2 = op2 || {}; var n = lista.length; if (!n) return null;
+      var geo = new THREE.SphereGeometry(1, 12, 8), copa = new THREE.InstancedMesh(geo, matCopa, n), borde = new THREE.InstancedMesh(geo, matContorno(paleta.contorno || "#1B1410", 0.1), n);
+      copa.castShadow = true; copa.receiveShadow = true;
+      var ramas = new Lote(), flores = new THREE.InstancedMesh(new THREE.SphereGeometry(0.6, 6, 4), new THREE.MeshToonMaterial({ color: "#FFFFFF", gradientMap: rampa }), n * 10), rF = 97;
+      function rnd() { rF = (rF * 16807) % 2147483647; return rF / 2147483647; }
+      var florPos = [], COLF = ["#F6A6C8", "#FFFFFF", "#FFD45A", "#E86A9A"], q = new THREE.Object3D(), col = new THREE.Color();
+      lista.forEach(function (t, i) {
+        for (var b = 0; b < 4; b++) {   // ramas: se ven cuando la copa se achica
+          var a = b / 4 * Math.PI * 2 + rnd(), g = new THREE.CylinderGeometry(0.18, 0.35, t.r * 1.15, 5);
+          g.translate(0, t.r * 0.575, 0); g.rotateZ(0.55 * Math.cos(a)); g.rotateX(0.55 * Math.sin(a)); g.translate(t.x, t.y - t.r * 0.55, t.z);
+          ramas.forma(g, op2.tronco || "#6B4423", false);
+        }
+        for (var f = 0; f < 10; f++) {
+          var enSuelo = f >= 6, ang = rnd() * Math.PI * 2, el = enSuelo ? 0 : rnd() * 1.2 - 0.2;
+          florPos.push(enSuelo ? [t.x + Math.cos(ang) * (2 + rnd() * 5), (t.suelo || 0) + 0.5, t.z + Math.sin(ang) * (2 + rnd() * 5)]
+                               : [t.x + Math.cos(ang) * Math.cos(el) * t.r, t.y + Math.sin(el) * t.r, t.z + Math.sin(ang) * Math.cos(el) * t.r]);
+          flores.setColorAt(i * 10 + f, col.set(COLF[(i + f) % 4]));
+        }
+      });
+      escena.add(copa, borde, flores); agregar(ramas);
+      // hojas que caen: puntos que bajan en espiral alrededor de cada árbol (todo en el shader)
+      var H = n * 16, hp = new Float32Array(H * 3), hf = new Float32Array(H);
+      lista.forEach(function (t, i) { for (var k = 0; k < 16; k++) { var j = i * 16 + k; hp[j * 3] = t.x + (rnd() - 0.5) * t.r * 2; hp[j * 3 + 1] = t.y + t.r * 0.3; hp[j * 3 + 2] = t.z + (rnd() - 0.5) * t.r * 2; hf[j] = rnd(); } });
+      var hg = new THREE.BufferGeometry(); hg.setAttribute("position", new THREE.BufferAttribute(hp, 3)); hg.setAttribute("aFase", new THREE.BufferAttribute(hf, 1));
+      var hm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uT: { value: 0 }, uHojas: { value: 0 }, uColor: { value: new THREE.Color("#C9852A") }, uCaida: { value: (lista[0].y - (lista[0].suelo || 0)) + lista[0].r * 0.3 } },
+        vertexShader: "attribute float aFase; uniform float uT; uniform float uHojas; uniform float uCaida; varying float vA; void main(){ float c = mod(uT * 0.12 + aFase, 1.0); vec3 p = position; p.y -= c * uCaida; p.x += sin(uT * 1.3 + aFase * 20.0) * 1.6 * c; p.z += cos(uT * 1.1 + aFase * 13.0) * 1.2 * c; vA = step(aFase, uHojas) * (1.0 - smoothstep(0.85, 1.0, c)); gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); gl_PointSize = 4.0; }",
+        fragmentShader: "uniform vec3 uColor; varying float vA; void main(){ if (vA < 0.01) discard; vec2 d = gl_PointCoord - 0.5; if (abs(d.x) + abs(d.y) > 0.5) discard; gl_FragColor = vec4(uColor, vA);\n#include <colorspace_fragment>\n}" });
+      var hojas = new THREE.Points(hg, hm); hojas.frustumCulled = false; escena.add(hojas);
+      var C = { lista: lista, copa: copa, borde: borde, flores: flores, florPos: florPos, hojas: hojas, fuerza: op2.fuerza == null ? 1 : op2.fuerza, base: op2.base || "#5E8C3A",
+        poner: function (E) {
+          var fol = col.set(C.base).lerp(new THREE.Color(E.follaje), C.fuerza).clone(), esc = 1 - 0.74 * E.pelado * C.fuerza;
+          lista.forEach(function (t, i) {
+            var vr = 0.92 + 0.16 * ((i * 37) % 10) / 10;   // cada árbol un poco distinto
+            q.position.set(t.x, t.y, t.z); q.scale.set(t.r * esc * vr, t.r * esc * 0.92 * vr, t.r * esc * vr); q.updateMatrix();
+            copa.setMatrixAt(i, q.matrix); borde.setMatrixAt(i, q.matrix);
+            copa.setColorAt(i, col.copy(fol).multiplyScalar(0.9 + 0.2 * ((i * 53) % 10) / 10));
+          });
+          copa.instanceMatrix.needsUpdate = borde.instanceMatrix.needsUpdate = true; if (copa.instanceColor) copa.instanceColor.needsUpdate = true;
+          var fs = E.flores * C.fuerza;
+          florPos.forEach(function (p, k) { q.position.set(p[0], p[1], p[2]); q.scale.setScalar(fs < 0.05 ? 0.0001 : fs); q.updateMatrix(); flores.setMatrixAt(k, q.matrix); });
+          flores.instanceMatrix.needsUpdate = true; if (flores.instanceColor) flores.instanceColor.needsUpdate = true; flores.visible = fs > 0.05;
+          hm.uniforms.uHojas.value = E.hojasCaen * C.fuerza; hm.uniforms.uColor.value.set(E.follaje); hojas.visible = E.hojasCaen * C.fuerza > 0.03;
+        }
+      };
+      C.poner(M.Estaciones ? M.Estaciones.calcular({ diaDelAnioExacto: 300 }) : { follaje: C.base, pelado: 0, flores: 0, hojasCaen: 0 });
+      copasLista.push(C); return C;
+    }
+
     var niebla = op.niebla || [380, 1900];
     escena.fog = new THREE.Fog(0xCFE3F2, niebla[0], niebla[1]);    // perspectiva atmosférica: lo lejano se aclara hacia el horizonte
     var cielo = new THREE.HemisphereLight(0xCFE3F2, 0x6A5E52, 1.0); escena.add(cielo);
@@ -200,7 +284,7 @@
     sol.castShadow = true; sol.shadow.mapSize.set(1024, 1024); sol.shadow.bias = -0.0008; sol.shadow.normalBias = 0.6;
     var sc = sol.shadow.camera; sc.left = -170; sc.right = 170; sc.top = 170; sc.bottom = -170; sc.near = 10; sc.far = 1400;
     escena.add(sol, sol.target);
-    var haciaSol = new THREE.Vector3(0, 1, 0), haciaLuna = new THREE.Vector3(0, -1, 0), lunaActual = null, haciaLuz = new THREE.Vector3(0, 1, 0), sombraActual = null, nocheK = 0;
+    var haciaSol = new THREE.Vector3(0, 1, 0), haciaLuna = new THREE.Vector3(0, -1, 0), lunaActual = null, estacionActual = null, climaActual = null, haciaLuz = new THREE.Vector3(0, 1, 0), sombraActual = null, nocheK = 0;
     var cieloReal = { cenit: new THREE.Color("#4A8FD8"), horizonte: new THREE.Color("#CFE3F2"), horizonteSol: new THREE.Color("#E4EEF2") };
     var tmpA = new THREE.Color(), tmpB = new THREE.Color(), tmpC = new THREE.Color(), adelante = new THREE.Vector3(), luzActual = null, azulNoche = new THREE.Color("#4A5A9A");
 
@@ -303,7 +387,15 @@
       // Luz y cielo desde la posición del sol (se llama solo cuando el reloj avanzó lo suficiente)
       ponerLuz: function (posSol, foto) {
         var CF = M.CONFIG, L = lunaActual = foto && M.Luna ? M.Luna.posicion(foto, CF.latitud, CF.diasPorAnio, posSol) : null;
-        var I = luzActual = M.Iluminacion.calcular(posSol, L), alt = posSol.altura;
+        var E = estacionActual = foto && M.Estaciones ? M.Estaciones.calcular(foto, CF) : null;
+        var Cl = climaActual = foto && M.Clima && op.clima !== false ? M.Clima.calcular(foto, CF) : null;   // los mundos de fantasía no tienen clima
+        var amb = E ? { nubosidad: Cl ? Cl.nubosidad : 0, niebla: Cl ? Cl.niebla : 0, frio: op.clima === false ? 0 : E.frio, dureza: op.clima === false ? 0 : E.dureza } : null;
+        var I = luzActual = M.Iluminacion.calcular(posSol, L, amb), alt = posSol.altura;
+        // neblina: la niebla de la escena se acerca (lo lejano se pierde antes)
+        var nb = Cl ? Cl.niebla : 0; escena.fog.near = niebla[0] * (1 - 0.75 * nb); escena.fog.far = niebla[1] * (1 - 0.72 * nb);
+        lluvia3D.material.uniforms.uLluvia.value = Cl ? Cl.lluvia : 0; lluvia3D.material.uniforms.uViento.value = Cl ? Cl.viento : 0.3; lluvia3D.visible = !!Cl && Cl.lluvia > 0.02;
+        lluvia3D.material.uniforms.uColor.value.set(I.horizonte).lerp(new THREE.Color("#FFFFFF"), 0.45);
+        if (E) copasLista.forEach(function (c) { c.poner(E); });
         cieloReal.cenit.set(I.cenit); cieloReal.horizonte.set(I.horizonte); cieloReal.horizonteSol.set(I.horizonteSol);
         var u = matCielo.uniforms;
         u.cenit.value.copy(cieloReal.cenit); u.horizonte.value.copy(cieloReal.horizonte); u.horizonteSol.value.copy(cieloReal.horizonteSol);
@@ -315,7 +407,7 @@
         haciaSol.set(posSol.hacia.este, posSol.hacia.arriba, posSol.hacia.sur).normalize(); u.dirSol.value.copy(haciaSol);
         // sombras (sombras.js): la luz se ubica a la altura "efectiva" para que el largo no pase de sombraLargoMax,
         // y la sombra se aclara y se ablanda con el sol bajo; en el crepúsculo desaparece
-        var Sm = sombraActual = M.Sombras.calcular(posSol, { luna: L }), e = Sm.elevacion * Math.PI / 180, az = Sm.azimut * Math.PI / 180;
+        var Sm = sombraActual = M.Sombras.calcular(posSol, { luna: L, nubosidad: Cl ? Cl.nubosidad : 0 }), e = Sm.elevacion * Math.PI / 180, az = Sm.azimut * Math.PI / 180;
         haciaLuz.set(Math.cos(e) * Math.sin(az), Math.sin(e), -Math.cos(e) * Math.cos(az));
         sol.shadow.intensity = Math.min(1, Sm.opacidad * 1.15);
         sol.shadow.radius = 1 + Sm.difusa * 5;
@@ -326,7 +418,8 @@
           luna.visible = L.altura > -1 && L.fraccion > 0.03; luna.userData.pintar(L.fraccion);   // la luna nueva no se ve
           luna.material.rotation = L.anguloLuz; luna.material.opacity = 0.45 + 0.55 * Math.max(I.oscuridad, 1 - Math.min(1, I.intensidad / 1.5));
           estrellasCielo.userData.poner(M.Estrellas.posiciones(foto, CF.latitud, 700, 33));
-          var osc = M.Estrellas.oscuridadConLuna(I.oscuridad, L); estrellasCielo.material.uniforms.uOsc.value = osc; estrellasCielo.visible = osc > 0.05;
+          var nubes = Cl ? Cl.nubosidad : 0, osc = M.Estrellas.oscuridadConLuna(I.oscuridad, L) * (1 - nubes);   // las nubes tapan las estrellas
+          luna.material.opacity *= 1 - 0.9 * nubes; estrellasCielo.material.uniforms.uOsc.value = osc; estrellasCielo.visible = osc > 0.05;
         }
         nocheK = Math.max(0, Math.min(1, (2 - alt) / 10));
         mat.ventanas.emissiveIntensity = nocheK * 0.9; mat.faroles.emissiveIntensity = nocheK * 1.4;
@@ -358,7 +451,10 @@
         camara.updateMatrixWorld();
         cupula.position.copy(camara.position);
         luna.position.copy(camara.position).addScaledVector(haciaLuna, 2300);
-        estrellasCielo.position.copy(camara.position); estrellasCielo.material.uniforms.uT.value = performance.now() / 1000;
+        var ahora = performance.now() / 1000;
+        estrellasCielo.position.copy(camara.position); estrellasCielo.material.uniforms.uT.value = ahora;
+        lluvia3D.material.uniforms.uT.value = ahora; lluvia3D.material.uniforms.uCam.value.copy(camara.position);
+        copasLista.forEach(function (c) { c.hojas.material.uniforms.uT.value = ahora; });
         discoSol.position.copy(camara.position).addScaledVector(haciaSol, 2400);
         // hacia dónde mira la cámara respecto del sol: la niebla toma el color del horizonte de ESE lado
         adelante.set(cam.mira[0] - cam.pos[0], 0, cam.mira[2] - cam.pos[2]);
@@ -396,6 +492,8 @@
       luz: function () { return luzActual; },
       sombra: function () { return sombraActual; },
       luna: function () { return lunaActual; },
+      estacion: function () { return estacionActual; }, clima: function () { return climaActual; },
+      copas: crearCopas,
       sombraRango: function (r) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.updateProjectionMatrix(); }
     };
     return K;

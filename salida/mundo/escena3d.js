@@ -33,6 +33,7 @@
   M.PALETA_GUIA = {
     suelo: "#161A36", calle: "#22274A", vereda: "#2C3258", agua: "#1E3A5A", muroCanal: "#2A3050", puente: "#33405E",
     plaza: "#1F4A3E", callejon: "#2A1630", ventana: "#2A3A6A", ventanaNoche: "#8FE8F0", puerta: "#151830", farolPoste: "#151830", farol: "#5FE0E6",
+    estacion: 0.45,   // el entorno del guía muestra la estación más tenue (su paleta es propia)
     tronco: "#2A2440", copa: "#1F4A3E", torre: "#33405E", techoTorre: "#2A4A5E", esfera: "#BFF4F6",
     muro: function (b, HOUSE_C, TYPE_C) { return b.type === "casa" ? HOUSE_C[b.hue] : (TYPE_C[b.type] || "#3A3F70"); },
     techo: function (b) { return "#2A3060"; }, contorno: "#05060F", tinte: "rgba(30,40,120,.14)", ambiente: 1.1   // el guía ve aunque sea de noche
@@ -84,10 +85,10 @@
       L.caja(C.x, VEREDA, C.y, C.w, ta, C.h, paleta.torre, 1.2);
       L.piramide(C.x + C.w / 2, VEREDA + ta, C.y + C.h / 2, C.w + 6, 46, C.h + 6, paleta.techoTorre, 1.2);
       // árboles de la plaza (fuera de la torre)
-      var P = mundo.PLAZA;
+      var P = mundo.PLAZA, copas = [];
       for (var ax = P.x + 24; ax < P.x + P.w - 10; ax += 48) for (var az = P.y + 22; az < P.y + P.h - 10; az += 44) {
         if (ax > C.x - 20 && ax < C.x + C.w + 20 && az > C.y - 20 && az < C.y + C.h + 20) continue;
-        L.caja(ax - 1, VEREDA, az - 1, 2, 9, 2, paleta.tronco, 0.5); L.esfera(ax, VEREDA + 13, az, 6.5, paleta.copa, 0.7);
+        L.caja(ax - 1, VEREDA, az - 1, 2, 9, 2, paleta.tronco, 0.5); copas.push({ x: ax, y: VEREDA + 13, z: az, r: 6.5, suelo: VEREDA });
       }
       // faroles en las esquinas
       mundo.VX.forEach(function (x) { mundo.HY.forEach(function (y) {
@@ -98,6 +99,7 @@
       var ciudad = L.malla(matCiudad), casco = L.casco(matCasco), vent = V.malla(matVentanas), far = F.malla(matFaroles), farC = F.casco(matCasco);
       ciudad.castShadow = ciudad.receiveShadow = true; vent.receiveShadow = true; far.castShadow = true;
       escena.add(ciudad, casco, vent, far, farC);
+      K.copas(copas, { base: paleta.copa, tronco: paleta.tronco, fuerza: paleta.estacion == null ? 1 : paleta.estacion });   // copas según la estación
     })();
 
     // Agujas del reloj (se mueven con la hora)

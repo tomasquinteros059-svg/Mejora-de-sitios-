@@ -164,7 +164,7 @@
   //  d = { E3R, RW, puertas: [{x}], orbes: [{x, y, kind}] }
   // =========================================================
   function cielo(THREE, d) {
-    var K = M.Kit3D.crear(THREE, PALETA, { niebla: [150, 640] });
+    var K = M.Kit3D.crear(THREE, PALETA, { niebla: [150, 640], clima: false });   // mundo de fantasía: sin lluvia ni estaciones
     var L = new K.Lote(), B = new K.Lote(), F = Fuegos(K), r = azar(3333), RWs = d.RW * S, n = d.E3R.length, x, z;
     var bruma = [];
     d.E3R.forEach(function (R, i) {
@@ -245,7 +245,7 @@
   //  d = { ISL, DW, DH, CASAS: [colores] }
   // =========================================================
   function dios(THREE, d) {
-    var K = M.Kit3D.crear(THREE, PALETA, { niebla: [220, 900] });
+    var K = M.Kit3D.crear(THREE, PALETA, { niebla: [220, 900], clima: false });   // mundo de fantasía: sin lluvia ni estaciones
     var L = new K.Lote(), B = new K.Lote(), F = Fuegos(K), r = azar(55), W = d.DW * S, H = d.DH * S, i;
     // mar de nubes, muy abajo
     L.caja(-700, -46, -700, W + 1400, 2, H + 1400, "#E8D4E0");

@@ -64,7 +64,13 @@
    * posSol: { altura, azimut } de Mundo.Sol.posicion (grados)
    * Devuelve colores en "#RRGGBB" y números (sin depender de three.js).
    */
-  function calcular(posSol, luna) {
+  // gris de la misma luminosidad (para el cielo cubierto)
+  function gris(h, k) { var c = hexARgb(h), l = (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) * (k || 1); return rgbAHex([l, l * 1.02, l * 1.06]); }
+  /**
+   * amb (opcional, clima.js + estaciones.js): { nubosidad, niebla, frio, dureza }
+   *  nublado: cielo gris, menos luz directa, sin disco de sol; frío: luz azulada; verano: luz más dura.
+   */
+  function calcular(posSol, luna, amb) {
     var alt = Math.max(-90, Math.min(90, posSol.altura)), i = 1;
     while (i < TABLA.length - 1 && alt > TABLA[i][0]) i++;
     var a = TABLA[i - 1], b = TABLA[i], f = (alt - a[0]) / (b[0] - a[0]), r = { altura: alt, azimut: posSol.azimut, tramo: tramo(alt) };
@@ -84,6 +90,19 @@
       r.luzLuna = kl;
       r.cenit = mezclar(r.cenit, "#1A2656", 0.55 * kl); r.horizonte = mezclar(r.horizonte, "#2A3566", 0.5 * kl); r.horizonteSol = mezclar(r.horizonteSol, "#2A3566", 0.5 * kl);
       r.tinte2D = mezclar(r.tinte2D, "#8A9AD0", 0.45 * kl); r.noche *= 1 - 0.25 * kl;
+    }
+    if (amb) {
+      var n = Math.max(0, Math.min(1, amb.nubosidad || 0)), fr = amb.frio || 0, du = amb.dureza || 0, nb = amb.niebla || 0;
+      if (fr > 0) { r.luz = mezclar(r.luz, "#C8D8FF", 0.4 * fr); r.tinte2D = mezclar(r.tinte2D, "#D4DEF2", 0.18 * fr); r.cenit = mezclar(r.cenit, "#6F8DBA", 0.15 * fr * (1 - r.oscuridad)); }
+      if (du > 0) { r.intensidad *= 1 + 0.1 * du; }
+      if (n > 0) {
+        r.cenit = mezclar(r.cenit, gris(r.cenit, 1.15), 0.8 * n); r.horizonte = mezclar(r.horizonte, gris(r.horizonte), 0.75 * n);
+        r.horizonteSol = mezclar(r.horizonteSol, r.horizonte, 0.8 * n);
+        r.intensidad *= 1 - 0.72 * n; r.intensidadCielo *= 1 - 0.08 * n; r.haloFuerza *= 1 - 0.9 * n;
+        r.discoVisible = r.discoVisible && n < 0.7;
+        r.tinte2D = mezclar(r.tinte2D, gris(r.tinte2D, 0.9), 0.55 * n);
+      }
+      if (nb > 0) { r.horizonte = mezclar(r.horizonte, gris(r.horizonte, 1.1), 0.5 * nb); r.horizonteSol = mezclar(r.horizonteSol, r.horizonte, 0.5 * nb); }
     }
     return r;
   }

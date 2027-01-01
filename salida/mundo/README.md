@@ -12,6 +12,8 @@ calculan desde `t` con funciones puras, así que cualquier salto de fecha queda 
 | `luz.js` | `Iluminacion.calcular(sol)`: desde la altura del sol da el color del cénit, del horizonte (del lado del sol y del opuesto), la luz directa y su fuerza, la luz del cielo, el halo, el disco del sol, la oscuridad (para las estrellas) y el tinte de las viñetas 2D. Tabla por tramos interpolada: sol alto, sol bajo, crepúsculo civil (0° a −6°), náutico y astronómico (hasta −18°), noche. |
 | `sombras.js` | `Sombras.calcular(sol)`: hacia dónde va la sombra (opuesta al sol), su largo (altura / tan(altura del sol), con tope `sombraLargoMax` = 6 veces), qué tan oscura y qué tan borrosa. Sin sol no hay sombra; ya acepta la luna (fase 4) y la nubosidad (fase 5). |
 | `noche.js` | `Luna.posicion(foto, …)`: va atrasada respecto del sol 360° · edad / 29,53 (sale ~49 min más tarde cada día), fracción iluminada y `anguloLuz` (hacia dónde queda el sol en la pantalla: la creciente del sur se ilumina por la izquierda). `Luna.dibujar`: fases continuas con el terminador como media elipse. `Estrellas.posiciones`: 700 estrellas fijas (semilla 33) que giran 360° por día sidéreo alrededor del polo sur celeste (al sur, a 33° de altura). |
+| `estaciones.js` | `Estaciones.calcular(foto)`: cuánto hay de cada estación según el día del año (hemisferio sur: verano dic-feb, otoño mar-may, invierno jun-ago, primavera sep-nov), mezcladas sin cortes. Da el color de las copas (verde nuevo, verde intenso, dorado, pardo), cuánto follaje perdieron (`pelado`), hojas que caen, flores, frío, luz dura de verano, neblina y la probabilidad de lluvia (más en invierno). |
+| `clima.js` | `Clima.calcular(foto)`: nubes, lluvia, neblina y viento. Cada día de juego tiene su tirada fija (semilla = número del día), así que una fecha siempre tiene el mismo tiempo. Las nubes llegan antes que la lluvia y la lluvia entra y sale en una hora. `Clima.forzar = "lluvia" \| "seco" \| null` lo usa el panel. Los mundos de fantasía (cielo y dios) no tienen clima. |
 | `kit3d.js` | Lo común a toda escena 3D: materiales de cómic (3 tonos + contorno), el `Lote` que fusiona formas en una malla, cielo/niebla/sol/luces que siguen al reloj, figuras de personas (con alas, aureola, cuernos o forma de alma), estrellas de objetivo, escudo, aviso de peligro y `proyectar()` para dibujar globos en 2D encima. |
 | `escena3d.js` | La misma ciudad del mapa en 3D: edificios, calles, canal, plaza, torre con agujas, faroles. |
 | `etapas3d.js` | Las etapas en 3D: Mundo libre (6 regiones, 3 puntos, arco-portal, 2 puertas), Cielo al Infierno (cielo propio por región, 4 puertas, luces y brasas), Nivel Dios (islas flotantes sobre un mar de nubes) y la capital del Gobierno (salas, guardias con cono de visión, cámaras, drones). |
@@ -19,7 +21,7 @@ calculan desde `t` con funciones puras, así que cualquier salto de fecha queda 
 | `vendor/` | three.js r188 (MIT), reducido a lo que se usa. |
 | `panel.js` | `PanelPrueba`: tecla º (o `` ` ``), o `?prueba=1` en la URL para tener el botón «Reloj». |
 | `incrustar.mjs` | Copia estos archivos dentro de `salida/index.html` (el juego se publica como un solo archivo). |
-| `prueba_reloj.mjs`, `prueba_sol.mjs`, `prueba_luz.mjs`, `prueba_sombras.mjs`, `prueba_noche.mjs` | Pruebas del reloj, del sol, de las cámaras, de la luz, de las sombras, de la luna y de las estrellas. |
+| `prueba_reloj.mjs`, `prueba_sol.mjs`, `prueba_luz.mjs`, `prueba_sombras.mjs`, `prueba_noche.mjs`, `prueba_clima.mjs` | Pruebas del reloj, del sol, de las cámaras, de la luz, de las sombras, de la luna, de las estrellas, de las estaciones y del clima. |
 
 Después de editar cualquier archivo de esta carpeta:
 
@@ -30,6 +32,7 @@ node salida/mundo/prueba_sol.mjs
 node salida/mundo/prueba_luz.mjs
 node salida/mundo/prueba_sombras.mjs
 node salida/mundo/prueba_noche.mjs
+node salida/mundo/prueba_clima.mjs
 node salida/mundo/incrustar.mjs --revisar  # falla si index.html quedó desactualizado
 ```
 
@@ -42,4 +45,4 @@ Vista 3D: botón «3D» (por defecto) en el Nivel 1 y en las cuatro etapas; deba
 - Cada escena se arma la primera vez que se mira (no retrasa la carga). Si el navegador no tiene WebGL, se usa el cómic 2D.
 
 Fases: 1 reloj + panel (hecha) · 3D con cámara detrás (hecha) · 2 sol, luz, cielo y crepúsculos (hecha) · 3 sombras y volumen (hecha) · 4 luna y
-estrellas (hecha) · 5 estaciones y clima · 6 suelo mojado y agua · 7 estilo pintado.
+estrellas (hecha) · 5 estaciones y clima (hecha) · 6 suelo mojado y agua · 7 estilo pintado.
