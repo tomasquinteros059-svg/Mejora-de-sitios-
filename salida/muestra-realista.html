@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salida · muestra del estilo realista</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; font-family: system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #carga { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: #ddd; font-size: 15px; background: #15181c; transition: opacity .4s; }
+  #barra { position: fixed; left: 10px; bottom: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+  #barra button { font: 13px system-ui; padding: 6px 10px; border: 0; border-radius: 6px; background: rgba(20,22,26,.78); color: #eee; }
+  #barra button.on { background: #E2B34A; color: #111; }
+</style>
+</head>
+<body>
+<!--
+  Muestra de la fase 1 del rediseño realista: una calle de día con el protagonista caminando,
+  dos edificios, un árbol y el suelo. No es el juego: sirve para aprobar el estilo.
+  Necesita servirse por http (los modelos se cargan aparte):  cd salida && python3 -m http.server
+  y abrir http://localhost:8000/muestra-realista.html
+  Parámetros: ?modelo=Male_Adult_17|Male_Adult_04|Male_Adult_08 &cam=detras|hombro|cuerpo|cara|espalda
+              &dia=15 &hora=10 &anim=caminar|esperar &t=segundos (congela el tiempo en ese instante) &nub=0.3
+-->
+<div id="carga">Cargando…</div>
+<div id="barra"></div>
+<script src="mundo/vendor/three.min.js"></script>
+<script src="mundo/config.js"></script>
+<script src="mundo/reloj.js"></script>
+<script src="mundo/sol.js"></script>
+<script src="mundo/noche.js"></script>
+<script src="mundo/camaras3d.js"></script>
+<script src="mundo/luz.js"></script>
+<script src="mundo/texturas.js"></script>
+<script src="mundo/realista.js"></script>
+<script src="mundo/personas3d.js"></script>
+<script>
+(function () {
+  var Q = new URLSearchParams(location.search), num = function (k, d) { var v = parseFloat(Q.get(k)); return isNaN(v) ? d : v; };
+  var modelo = Q.get("modelo") || "Male_Adult_17", cam = Q.get("cam") || "detras", anim = Q.get("anim") || "caminar";
+  var R = Mundo.Realista, E = R.E, T = THREE;
+  var reloj = new Mundo.RelojMundo(Mundo.CONFIG); reloj.irADiaDelAnio(num("dia", 15)); reloj.fijarMinutoDelDia(num("hora", 10) * 60);
+
+  var lienzo = document.createElement("canvas"); document.body.prepend(lienzo);
+  var renderer = new T.WebGLRenderer({ canvas: lienzo, antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); R.prepararRenderer(renderer);
+  var escena = new T.Scene(), camara = new T.PerspectiveCamera(55, 1, 0.3, 6000);
+  var luz = R.crearLuz(renderer, escena);
+
+  // --- el lugar: una calle este-oeste, edificios al sur (su fachada mira al norte, donde está el sol) ---
+  var x0 = -90 * E, x1 = 90 * E, zVereda = 5 * E;
+  escena.add(R.calle({ x0: x0, x1: x1, ancho: 7, vereda: 3, zc: 0 }));
+  var m = R.materiales(), suelo = new R.Lote(m.cesped);
+  suelo.caja(x0, -0.6, -160 * E, x1, 0.1, -6.7 * E).caja(x0, -0.6, 6.7 * E, x1, 0.1, 160 * E); escena.add(suelo.malla(false));
+  escena.add(R.edificio({ x0: -14 * E, x1: 3 * E, z: 6.7 * E, fondo: 11, pisos: 3, altoPiso: 3.3, material: "ladrillo", mira: -1, puerta: 2 }));
+  escena.add(R.edificio({ x0: 3.3 * E, x1: 17 * E, z: 6.7 * E, fondo: 10, pisos: 2, altoPiso: 3.4, material: "estuco", mira: -1, puerta: 2, balcon: 1 }));
+  // árbol en la vereda norte, con su alcorque (cuadrado de tierra) y pasto
+  var ax = 4 * E, az = -5.2 * E;
+  escena.add(R.arbol({ x: ax, z: az, alto: 8, grosor: 0.2, semilla: 3, tono: "#4E7A2E" }));
+  var alc = new R.Lote(m.tierra).caja(ax - 0.6 * E, 0.1, az - 0.6 * E, ax + 0.6 * E, 0.6, az + 0.6 * E).malla(false); escena.add(alc);
+  var pts = []; for (var i = 0; i < 70; i++) pts.push([ax + (Math.sin(i * 12.9) * 0.5) * 1.1 * E, 0.6, az + (Math.cos(i * 7.3) * 0.5) * 1.1 * E]);
+  escena.add(R.pasto(pts, { alto: 0.16 }));
+
+  var persona = null, contacto = R.sombraContacto(0.55 * E); escena.add(contacto);
+  var carga = document.getElementById("carga");
+  Mundo.Personas.cargar("mundo/modelos/", [modelo]).then(function () {
+    persona = Mundo.Personas.crear(modelo, { alto: 7.6 }); escena.add(persona.raiz);
+    carga.style.opacity = 0; setTimeout(function () { carga.remove(); }, 450);
+    window.__muestra.listo = true;
+  }).catch(function (e) { carga.textContent = "No se pudo cargar el modelo: " + e.message; console.error(e); });
+
+  // --- cámaras: las mismas del juego (detrás, hombro) + tres tomas para elegir protagonista ---
+  function ponerCamara(foco) {
+    var fx = Math.cos(foco.rumbo), fz = Math.sin(foco.rumbo), rx = -fz, rz = fx, pos, mira, fov;
+    if (cam === "cuerpo") { pos = [foco.x + fx * 17 + rx * 7, 5.4, foco.y + fz * 17 + rz * 7]; mira = [foco.x, 3.9, foco.y]; fov = 36; }
+    else if (cam === "cara") { pos = [foco.x + fx * 4.2 + rx * 1.1, 7.35, foco.y + fz * 4.2 + rz * 1.1]; mira = [foco.x, 7.1, foco.y]; fov = 30; }
+    else if (cam === "espalda") { pos = [foco.x - fx * 16 + rx * 2, 5.6, foco.y - fz * 16 + rz * 2]; mira = [foco.x, 3.9, foco.y]; fov = 38; }
+    else { var c = Mundo.Camaras3D.colocar(cam, foco, null); pos = c.pos; mira = c.mira; fov = c.fov; }
+    camara.position.set(pos[0], pos[1], pos[2]); camara.lookAt(mira[0], mira[1], mira[2]); camara.fov = fov; camara.updateProjectionMatrix();
+  }
+
+  function tamano() {
+    var w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h, false); camara.aspect = w / h; camara.updateProjectionMatrix();
+  }
+  window.addEventListener("resize", tamano); tamano();
+
+  var fijo = Q.has("t"), t = num("t", 0), antes = performance.now();
+  function cuadro(ahora) {
+    if (!fijo) t += Math.min(0.1, (ahora - antes) / 1000); antes = ahora;
+    var foto = reloj.foto(), v = persona && anim === "caminar" ? persona.vCaminar : 0;
+    var dist = v * t, px = -12 * E + (dist % (26 * E)), py = zVereda, foco = { x: px, y: py, rumbo: 0 };
+    luz.poner(foto, { x: px, z: py }, { nubosidad: num("nub", 0.3) });
+    R.viento.value = foto.t * 0 + t;      // el viento sigue al reloj de la muestra
+    if (persona) persona.poner({ x: px, y: 0.13 * E, z: py, rumbo: 0, distancia: dist, velocidad: v, tiempo: t, semilla: 0 });
+    contacto.position.set(px, 0.15 * E + 0.02, py);
+    ponerCamara(foco);
+    renderer.render(escena, camara);
+    if (!fijo || !window.__muestra.dibujado) requestAnimationFrame(cuadro);
+    if (persona) window.__muestra.dibujado = true;
+  }
+  window.__muestra = { listo: false, dibujado: false, renderer: renderer, escena: escena };
+  requestAnimationFrame(cuadro);
+
+  // botones para probar en el celular
+  var barra = document.getElementById("barra");
+  [["detras", "Detrás"], ["hombro", "Hombro"], ["cuerpo", "Cuerpo"], ["cara", "Cara"], ["espalda", "Espalda"]].forEach(function (b) {
+    var e = document.createElement("button"); e.textContent = b[1]; if (b[0] === cam) e.className = "on";
+    e.onclick = function () { cam = b[0]; [].forEach.call(barra.children, function (x) { x.className = ""; }); e.className = "on"; if (fijo) { window.__muestra.dibujado = false; requestAnimationFrame(cuadro); } };
+    barra.appendChild(e);
+  });
+  if (Q.has("sinbarra")) barra.remove();
+})();
+</script>
+</body>
+</html>

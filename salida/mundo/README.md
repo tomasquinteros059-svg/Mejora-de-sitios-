@@ -61,3 +61,15 @@ estrellas (hecha) · 5 estaciones y clima (hecha) · 6 suelo mojado y agua (hech
 | Agua con reflejos | Fase 6. | `kit3d.js` · `crearAgua` |
 | Luz propia con halo | Halos de faroles y luciérnagas: puntos que suman luz; se notan más cuanto más oscuro. Luciérnagas sobre todo en noches de primavera y verano. | `kit3d.js` · `crearLuces` |
 | Encuadres variados | La vista "Cómic 3D" arma la lámina con primer plano, plano medio (detrás, por el hombro) y plano general. | `index.html` · `comic3D` |
+
+## Rediseño realista (en curso)
+
+El estilo pintado se reemplazará por uno realista, por fases. Mientras tanto el juego sigue con el estilo pintado.
+
+- **Fase 0:** `capturas.mjs` saca las seis escenas de comparación con datos fijos → `salida/capturas/antes/`.
+- **Fase 1 (muestra, por aprobar):** `salida/muestra-realista.html` — una calle de día con el protagonista caminando,
+  dos edificios, un árbol y el suelo. Se abre por http (`cd salida && python3 -m http.server`).
+  - `texturas.js`: texturas realistas generadas por código (color, relieve y rugosidad, sin costura).
+  - `realista.js`: cielo, luz del sol y del cielo (mapa de entorno), calle, edificios con vanos hundidos, árbol con viento, pasto.
+  - `personas3d.js`: personas Rocketbox con esqueleto; el paso se calcula según la distancia recorrida (los pies no resbalan).
+  - `modelos/`: modelos y animaciones (.glb). Créditos y licencias: `CREDITOS.md`.
